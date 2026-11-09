@@ -2357,3 +2357,519 @@ mod s06_cross_process_wait {
         println!("D10 Work and G committed; exact originals replayed after reopen");
     }
 }
+
+#[cfg(all(windows, feature = "governance-test-support"))]
+#[path = "support/s06_windows_wait_control.rs"]
+mod s06_windows_wait_control;
+
+#[cfg(all(windows, feature = "governance-test-support"))]
+mod s06_windows_cross_process_wait {
+    use super::*;
+    use super::work_state_support::{establish_initial, ordinary_scope, supplied_successor_terms};
+    use handbook_engine::work_state::{
+        NativeWorkStateV1, WorkWriteBoundaryV1, WORK_STATE_FULL_OWNER_REACH_V1,
+    };
+    use handbook_sdk::local_setup::LocalInitialSetupLocatorV1;
+    use handbook_sdk::work_state::*;
+    use super::s06_windows_wait_control as control;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    struct OwnedChild(Child);
+    impl Drop for OwnedChild {
+        fn drop(&mut self) {
+            if matches!(self.0.try_wait(), Ok(None)) {
+                let _ = self.0.kill();
+            }
+            let _ = self.0.wait();
+        }
+    }
+
+    fn wait_for_child(child: &mut Child, label: &str) -> std::process::ExitStatus {
+        let start = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(120),
+                "{label} child did not complete"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn spawn_child(root: &Path, saved: &Path, mode: &str) -> OwnedChild {
+        let gate = saved.join(format!("{mode}-gate"));
+        std::fs::create_dir(&gate).unwrap();
+        let stdout = std::fs::File::create(saved.join(format!("{mode}-child.stdout"))).unwrap();
+        let stderr = std::fs::File::create(saved.join(format!("{mode}-child.stderr"))).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "s06_windows_cross_process_wait::sdk_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("HANDBOOK_D16_ROOT", root)
+            .env("HANDBOOK_D16_SAVED", saved)
+            .env("HANDBOOK_D16_MODE", mode)
+            .env("HANDBOOK_D16_GATE_DIR", &gate)
+            .env("HANDBOOK_D16_GATE_ROOT", root)
+            .env("HANDBOOK_D16_GATE_ROLE", mode)
+            .env("RUST_MIN_STACK", "33554432")
+            .stdout(Stdio::from(stdout))
+            .stderr(Stdio::from(stderr))
+            .spawn()
+            .unwrap();
+        OwnedChild(child)
+    }
+
+    #[test]
+    #[ignore = "invoked only by the bounded D16 process test"]
+    fn sdk_child() {
+        let root = PathBuf::from(std::env::var_os("HANDBOOK_D16_ROOT").unwrap());
+        let saved = PathBuf::from(std::env::var_os("HANDBOOK_D16_SAVED").unwrap());
+        let sdk = HandbookSdkV1::open(&root);
+        match std::env::var("HANDBOOK_D16_MODE").unwrap().as_str() {
+            "work" => {
+                let initial = LocalInitialSetupLocatorV1::from_json_bytes(
+                    &std::fs::read(saved.join("initial.json")).unwrap(),
+                )
+                .unwrap();
+                let grant = WorkGrantLocatorV1::from_json_bytes(
+                    &std::fs::read(saved.join("grant.json")).unwrap(),
+                )
+                .unwrap();
+                let input: WorkRegistrationInputV1 =
+                    serde_json::from_slice(&std::fs::read(saved.join("work-input.json")).unwrap())
+                        .unwrap();
+                let prepared = sdk
+                    .prepare_work_registration(&initial, &grant, input)
+                    .unwrap();
+                std::fs::write(
+                    saved.join("work-locator.json"),
+                    prepared.locator().canonical_json_bytes().unwrap(),
+                )
+                .unwrap();
+                let mut boundary = |at| {
+                    if at == WorkWriteBoundaryV1::Snapshot {
+                        std::fs::write(saved.join("work-ready"), b"snapshot").unwrap();
+                        let start = Instant::now();
+                        while !saved.join("work-release").exists() {
+                            assert!(
+                                start.elapsed() < Duration::from_secs(120),
+                                "Work release unavailable"
+                            );
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                    }
+                    Ok(())
+                };
+                std::fs::write(
+                    PathBuf::from(std::env::var_os("HANDBOOK_D16_GATE_DIR").unwrap()).join("arm"),
+                    b"armed",
+                )
+                .unwrap();
+                let result = NativeWorkStateV1::register_with_boundary_for_test(
+                    &root,
+                    prepared,
+                    &mut boundary,
+                );
+                std::fs::write(
+                    saved.join("work-result.json"),
+                    serde_json_canonicalizer::to_vec(&result).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(
+                    result.disposition,
+                    WorkDispositionV1::Committed,
+                    "{result:?}"
+                );
+                std::fs::write(
+                    saved.join("work-receipt.json"),
+                    serde_json_canonicalizer::to_vec(&result.outcome.unwrap()).unwrap(),
+                )
+                .unwrap();
+            }
+            "governance" => {
+                let request: GovernanceEstablishmentRequestV1 = serde_json::from_slice(
+                    &std::fs::read(saved.join("governance-request.json")).unwrap(),
+                )
+                .unwrap();
+                std::fs::write(
+                    PathBuf::from(std::env::var_os("HANDBOOK_D16_GATE_DIR").unwrap()).join("arm"),
+                    b"armed",
+                )
+                .unwrap();
+                let prepared = sdk
+                    .prepare_project_governance_establishment(&request)
+                    .unwrap();
+                std::fs::write(
+                    saved.join("governance-locator.json"),
+                    prepared.locator().canonical_json_bytes().unwrap(),
+                )
+                .unwrap();
+                let result = sdk.establish_project_governance(prepared);
+                std::fs::write(
+                    saved.join("governance-result.json"),
+                    serde_json_canonicalizer::to_vec(&result).unwrap(),
+                )
+                .unwrap();
+                assert!(
+                    matches!(
+                        result,
+                        ProjectGovernanceExecutionV1::Committed {
+                            outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_),
+                            ..
+                        }
+                    ),
+                    "{result:?}"
+                );
+            }
+            mode => panic!("unexpected D16 child mode: {mode}"),
+        }
+    }
+
+    #[derive(Debug)]
+    struct Binding {
+        pid: u32,
+        tid: u32,
+        handle: usize,
+        volume: u64,
+        id: [u8; 16],
+    }
+    fn binding(path: &Path) -> Binding {
+        let data = std::fs::read_to_string(path).unwrap();
+        let fields: std::collections::BTreeMap<_, _> = data
+            .split_whitespace()
+            .map(|s| s.split_once('=').unwrap())
+            .collect();
+        let id = fields["fileid"];
+        assert_eq!(id.len(), 32);
+        let mut bytes = [0u8; 16];
+        for i in 0..16 {
+            bytes[i] = u8::from_str_radix(&id[2 * i..2 * i + 2], 16).unwrap();
+        }
+        Binding {
+            pid: fields["pid"].parse().unwrap(),
+            tid: fields["tid"].parse().unwrap(),
+            handle: usize::from_str_radix(fields["handle"], 16).unwrap(),
+            volume: u64::from_str_radix(fields["volume"], 16).unwrap(),
+            id: bytes,
+        }
+    }
+    fn bindings(dir: &Path, role: &str) -> Vec<PathBuf> {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|v| v.unwrap().path())
+            .filter(|p| {
+                p.file_name().unwrap().to_string_lossy().starts_with(role)
+                    && p.extension().is_some_and(|x| x == "binding")
+            })
+            .collect();
+        entries.sort();
+        entries
+    }
+    fn wait_marker(path: &Path, child: &mut Child) {
+        let start = Instant::now();
+        while !path.is_file() {
+            if let Some(s) = child.try_wait().unwrap() {
+                panic!("child exited before {}: {s}", path.display())
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(25),
+                "missing {}",
+                path.display()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a precreated stable D16 fixture parent"]
+    fn real_sdk_governance_waits_on_work_initialization_guard() {
+        let gate = PathBuf::from(
+            std::env::var_os("HANDBOOK_D16_SUPERVISOR_GATE")
+                .expect("external supervisor gate required"),
+        );
+        let gate_start = Instant::now();
+        while !gate.is_file() {
+            assert!(
+                gate_start.elapsed() < Duration::from_secs(25),
+                "external supervisor gate timed out"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let parent =
+            std::env::var_os("HANDBOOK_D16_PARENT").expect("precreated stable D16 parent required");
+        let workspace = tempfile::tempdir_in(parent).unwrap().keep();
+        let root = workspace.join("project");
+        let saved = workspace.join("saved");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&saved).unwrap();
+        println!("D16 retained workspace: {}", workspace.display());
+
+        let sdk = HandbookSdkV1::open(&root);
+        let initial = establish_initial(&sdk);
+        let initial_outcome = sdk
+            .resolve_local_initial_setup_request(&initial)
+            .unwrap()
+            .terms
+            .unwrap()
+            .outcome
+            .unwrap();
+        let prepared_check = sdk
+            .prepare_local_check_terms(
+                &initial,
+                supplied_successor_terms(&initial, &initial_outcome.outcome_fingerprint),
+            )
+            .unwrap();
+        let check = prepared_check.locator().clone();
+        assert!(sdk
+            .adopt_local_check_terms(prepared_check)
+            .outcome
+            .is_some());
+        let selection =
+            GovernanceProjectSelectionV1::InitiallyDeferred(initial.deferral.project.clone());
+        let deferred = match sdk
+            .resolve_current_project_governance(&selection, ADMISSION_GOVERNANCE_SCOPE_V1, None)
+            .unwrap()
+        {
+            CurrentProjectGovernanceV1::Deferred { basis, .. } => basis,
+            other => panic!("exact current D required: {other:?}"),
+        };
+        let request = GovernanceEstablishmentRequestV1::human_approved(
+            initial.deferral.project.clone(),
+            DeferredRevisionV1 {
+                outcome_fingerprint: deferred.outcome_fingerprint,
+                relation_fingerprint: deferred.relation_fingerprint,
+            },
+            7200,
+            "d16-cross-process-governance",
+            "Approve exact deferred establishment.",
+        )
+        .unwrap();
+        let mut terms = WorkRegistrationTermsV1 {
+            request_key: "d16-cross-process-grant".into(),
+            rule_ref: WORK_REGISTRATION_RULE_V1.into(),
+            mode: "local_advisory".into(),
+            principal: check.terms.principal.clone(),
+            agent: check.terms.agent.clone(),
+            instruction: "Register ordinary leaves".into(),
+            delegation: "same-project leaf registration".into(),
+            approval_source_ref: "human.work".into(),
+            human_approval_asserted: true,
+            approved_content_fingerprint: String::new(),
+            effect: "register_open_leaf".into(),
+            scope: ordinary_scope(),
+            owner_write_reach: WORK_STATE_FULL_OWNER_REACH_V1.into(),
+            owner_read_reach: WORK_STATE_FULL_OWNER_REACH_V1.into(),
+            reserved_decisions: vec![
+                "composition_change".into(),
+                "terms_change".into(),
+                "close".into(),
+            ],
+            revocation_principal: check.terms.principal.clone(),
+            retention: "retain_original_history".into(),
+        };
+        terms.approved_content_fingerprint = terms.fingerprint_approved_content().unwrap();
+        let prepared = sdk
+            .prepare_work_registration_terms(
+                &initial,
+                &check,
+                terms,
+                WorkTermsTransitionV1::Initial,
+            )
+            .unwrap();
+        let grant = prepared.locator().clone();
+        assert_eq!(
+            sdk.activate_work_registration_terms(prepared).disposition,
+            WorkDispositionV1::Committed
+        );
+        let input = WorkRegistrationInputV1 {
+            request_key: "d16-cross-process-work".into(),
+            item_key: "d16-cross-process-item".into(),
+            label: "Leaf".into(),
+            question: "Exact bounded work question".into(),
+            actor: grant.terms.agent.clone(),
+            expected_state: "absent".into(),
+            composition: WorkCompositionV1::ordinary_leaf().into(),
+            display_level: None,
+        };
+        std::fs::write(
+            saved.join("initial.json"),
+            initial.canonical_json_bytes().unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            saved.join("grant.json"),
+            grant.canonical_json_bytes().unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            saved.join("work-input.json"),
+            serde_json_canonicalizer::to_vec(&input).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            saved.join("governance-request.json"),
+            serde_json_canonicalizer::to_vec(&request).unwrap(),
+        )
+        .unwrap();
+
+        let mut work = spawn_child(&root, &saved, "work");
+        let ready_start = Instant::now();
+        while !saved.join("work-ready").exists() {
+            if let Some(status) = work.0.try_wait().unwrap() {
+                panic!("Work child exited before Snapshot: {status}");
+            }
+            assert!(
+                ready_start.elapsed() < Duration::from_secs(120),
+                "Work Snapshot was not reached"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let work_gate = saved.join("work-gate");
+        let work_bindings = bindings(&work_gate, "work-");
+        let holder = binding(
+            work_bindings
+                .last()
+                .expect("Snapshot has no prebound initialization File"),
+        );
+        assert_eq!(holder.pid, work.0.id());
+        let actual_holder = control::holder_identity(&work.0, holder.handle);
+        assert_eq!(actual_holder, (holder.volume, holder.id));
+        let mut governance = spawn_child(&root, &saved, "governance");
+        let gov_gate = saved.join("governance-gate");
+        let binding_path = gov_gate.join("governance-0000.binding");
+        wait_marker(&binding_path, &mut governance.0);
+        // The record is create-new and flushed before the child enters its bounded gate.
+        let waiter = binding(&binding_path);
+        assert_eq!(waiter.pid, governance.0.id());
+        assert_ne!(waiter.pid, holder.pid);
+        assert_eq!((waiter.volume, waiter.id), (holder.volume, holder.id));
+        std::fs::write(
+            saved.join("lock-binding.txt"),
+            format!("holder={holder:?} waiter={waiter:?}\n"),
+        )
+        .unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/support/s06_windows_wait_observer.ps1");
+        let stdout = std::fs::File::create(saved.join("observer.stdout")).unwrap();
+        let stderr = std::fs::File::create(saved.join("observer.stderr")).unwrap();
+        let mut observer = OwnedChild(
+            Command::new("pwsh")
+                .args(["-NoProfile", "-File"])
+                .arg(script)
+                .args([
+                    "-ChildPid",
+                    &waiter.pid.to_string(),
+                    "-Tid",
+                    &waiter.tid.to_string(),
+                    "-RawHandle",
+                    &format!("{:x}", waiter.handle),
+                    "-EvidenceDir",
+                ])
+                .arg(&saved)
+                .stdout(Stdio::from(stdout))
+                .stderr(Stdio::from(stderr))
+                .spawn()
+                .unwrap(),
+        );
+        wait_marker(&saved.join("negative.ready"), &mut observer.0);
+        assert!(work.0.try_wait().unwrap().is_none());
+        assert!(governance.0.try_wait().unwrap().is_none());
+        std::fs::write(gov_gate.join("go"), b"go").unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        std::fs::write(saved.join("positive.go"), b"observe").unwrap();
+        let observer_status = wait_for_child(&mut observer.0, "observer");
+        assert!(
+            observer_status.success(),
+            "observer failed: {}",
+            std::fs::read_to_string(saved.join("observer.stdout")).unwrap_or_default()
+        );
+        let observation = std::fs::read_to_string(saved.join("observer.stdout")).unwrap();
+        assert_eq!(observation.matches("PssWalkMarkerFree=0").count(), 2);
+        assert_eq!(observation.matches("PssFreeSnapshot=0").count(), 2);
+        assert!(work.0.try_wait().unwrap().is_none());
+        assert!(governance.0.try_wait().unwrap().is_none());
+        assert!(!saved.join("governance-result.json").exists());
+        assert!(!saved.join("work-result.json").exists());
+        assert_eq!(
+            bindings(&gov_gate, "governance-").len(),
+            1,
+            "unexpected second pending acquisition"
+        );
+        println!("D16 same file, negative/positive PSS, and held Work observed before release");
+        std::fs::write(saved.join("work-release"), b"release").unwrap();
+        let work_status = wait_for_child(&mut work.0, "Work");
+        let governance_status = wait_for_child(&mut governance.0, "governance");
+        assert!(work_status.success(), "Work child failed: {work_status}");
+        assert!(
+            governance_status.success(),
+            "governance child failed: {governance_status}"
+        );
+        let work_locator = WorkRequestLocatorV1::from_json_bytes(
+            &std::fs::read(saved.join("work-locator.json")).unwrap(),
+        )
+        .unwrap();
+        let receipt: WorkRegistrationReceiptV1 =
+            serde_json::from_slice(&std::fs::read(saved.join("work-receipt.json")).unwrap())
+                .unwrap();
+        assert_eq!(receipt.locator, work_locator);
+        let governance_locator = ProjectGovernanceLocatorV1::from_json_bytes(
+            &std::fs::read(saved.join("governance-locator.json")).unwrap(),
+        )
+        .unwrap();
+        let governance_result: ProjectGovernanceExecutionV1 =
+            serde_json::from_slice(&std::fs::read(saved.join("governance-result.json")).unwrap())
+                .unwrap();
+        let ProjectGovernanceExecutionV1::Committed {
+            outcome: ref original,
+            ..
+        } = governance_result
+        else {
+            panic!("exact governance commit missing: {governance_result:?}");
+        };
+        let reopened = HandbookSdkV1::open(&root);
+        let current = reopened
+            .resolve_current_project_governance(&selection, ADMISSION_GOVERNANCE_SCOPE_V1, None)
+            .unwrap();
+        assert!(
+            matches!(
+                current,
+                CurrentProjectGovernanceV1::Established {
+                    origin: EstablishedGovernanceOriginV1::FromDeferred { .. }
+                }
+            ),
+            "{current:?}"
+        );
+        let replay = reopened.resolve_project_governance_request(&governance_locator);
+        assert!(
+            matches!(replay, ProjectGovernanceExecutionV1::Committed {
+            outcome: ref replayed, delivery: GovernanceDeliveryV1::Replay
+        } if replayed == original),
+            "{replay:?}"
+        );
+        let work_replay = reopened.resolve_work_registration_request(&work_locator);
+        assert_eq!(work_replay.outcome, Some(receipt));
+        std::fs::write(
+            saved.join("governance-current.json"),
+            serde_json_canonicalizer::to_vec(&current).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            saved.join("governance-replay.json"),
+            serde_json_canonicalizer::to_vec(&replay).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            saved.join("work-replay.json"),
+            serde_json_canonicalizer::to_vec(&work_replay).unwrap(),
+        )
+        .unwrap();
+        println!("D16 Work and G committed; exact originals replayed after reopen");
+    }
+}

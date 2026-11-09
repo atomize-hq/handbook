@@ -2019,6 +2019,8 @@ impl RetainedRepositoryRootV1 {
         let file = self
             .open_regular_optional(relative, true)?
             .ok_or_else(|| not_found("lock file disappeared before acquisition"))?;
+        #[cfg(all(windows, feature = "test-support"))]
+        s06_windows_test_lock_gate(self, relative, &file)?;
         file.lock()
             .map_err(|_| lock_unavailable("exclusive repository lock acquisition failed"))?;
         let snapshot = regular_file_snapshot(&file)?;
@@ -2064,6 +2066,85 @@ impl RetainedRepositoryRootV1 {
         require_root_unchanged(self)?;
         Ok(guards)
     }
+}
+
+#[cfg(all(windows, feature = "test-support"))]
+#[allow(
+    unsafe_code,
+    reason = "test-only binding of the retained File to the current Windows thread"
+)]
+fn s06_windows_test_lock_gate(
+    root: &RetainedRepositoryRootV1,
+    relative: &ValidatedRelativePath,
+    file: &File,
+) -> Result<(), RepositoryDurabilityErrorV1> {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+    static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+    let Some(saved) = std::env::var_os("HANDBOOK_D16_GATE_DIR") else {
+        return Ok(());
+    };
+    let saved = PathBuf::from(saved);
+    let Some(expected_root) = std::env::var_os("HANDBOOK_D16_GATE_ROOT") else {
+        return Ok(());
+    };
+    if root.root_path != PathBuf::from(expected_root)
+        || relative.as_str()
+            != crate::repository_initialization::REPOSITORY_INITIALIZATION_LOCK_PATH_V1
+        || !saved.join("arm").is_file()
+    {
+        return Ok(());
+    }
+    let role = std::env::var("HANDBOOK_D16_GATE_ROLE")
+        .map_err(|_| lock_unavailable("D16 test role missing"))?;
+    if role != "work" && role != "governance" {
+        return Err(lock_unavailable("D16 test role invalid"));
+    }
+    let (identity, _, _, _) = windows_handle_info(file)?;
+    let PhysicalDirectoryIdentity::Windows { volume, file_id } = identity else {
+        unreachable!()
+    };
+    let hex = file_id
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let sequence = SEQUENCE.fetch_add(1, Ordering::SeqCst);
+    let record = format!(
+        "pid={} tid={} handle={:x} volume={:x} fileid={} sequence={}\n",
+        std::process::id(),
+        unsafe { GetCurrentThreadId() },
+        file.as_raw_handle() as usize,
+        volume,
+        hex,
+        sequence
+    );
+    let path = saved.join(format!("{role}-{sequence:04}.binding"));
+    let temporary = saved.join(format!("{role}-{sequence:04}.temporary"));
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|_| lock_unavailable("D16 binding create failed"))?;
+    std::io::Write::write_all(&mut out, record.as_bytes())
+        .map_err(|_| lock_unavailable("D16 binding write failed"))?;
+    std::io::Write::flush(&mut out).map_err(|_| lock_unavailable("D16 binding flush failed"))?;
+    drop(out);
+    std::fs::rename(temporary, path).map_err(|_| lock_unavailable("D16 binding publish failed"))?;
+    if role == "governance" {
+        let started = Instant::now();
+        while !saved.join("go").is_file() {
+            if started.elapsed() >= Duration::from_secs(30) {
+                return Err(lock_unavailable("D16 gate timeout"));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
