@@ -554,7 +554,7 @@ impl LocalEvaluationTermsAdmissionV1<'_> {
         self.tree.validate().map_err(fs_error)?;
         self.authority_files.validate().map_err(fs_error)?;
         self.guard.validate()?;
-        current_authority(self.guard.root(), self.locator, self.basis)?;
+        current_authority(self.guard, self.locator, self.basis)?;
         horizon(&self.request.retention_until_utc, &now()?)?;
         Ok(())
     }
@@ -769,7 +769,7 @@ impl LocalEvaluationAdmissionV1<'_> {
                 ));
             }
         }
-        current_authority(self.guard.root(), self.locator, self.basis)?;
+        current_authority(self.guard, self.locator, self.basis)?;
         // The private tuple was fully reread and checked after these exact
         // immutable file pins were established. Native identity/version/byte
         // validation above preserves that tuple through every consuming read.
@@ -797,7 +797,7 @@ impl NativeLocalEvaluationAuthorityV1 {
         validate_declared_reach(&terms, &reach, true)?;
         let guard = OperatingGuard::acquire(repo.as_ref(), &predecessor.predecessor, false)?;
         let original =
-            local_check::evaluation_predecessor_current(guard.root(), predecessor, &basis)?;
+            local_check::evaluation_predecessor_current(&guard, predecessor, &basis)?;
         if original.outcome_fingerprint != terms.expected_predecessor_fingerprint {
             return Err(refuse(
                 "predecessor_terms",
@@ -883,7 +883,7 @@ impl NativeLocalEvaluationAuthorityV1 {
         validate_formation(request, &locator.terms)?;
         let guard =
             OperatingGuard::acquire(repo.as_ref(), &locator.predecessor.predecessor, false)?;
-        let authority = current_authority(guard.root(), locator, basis)?;
+        let authority = current_authority(&guard, locator, basis)?;
         let tree = guard
             .root()
             .retain_local_check_authority_tree_guard()
@@ -1273,7 +1273,7 @@ fn with_verification_source<T>(
         ));
     }
     let current = (|| {
-        current_authority(guard.root(), authority, basis)?;
+        current_authority(&guard, authority, basis)?;
         if basis != &request.current_basis {
             return Err(refuse(
                 "purpose_currentness",
@@ -2213,12 +2213,13 @@ fn history_authority(
     Ok(expected)
 }
 fn current_authority(
-    root: &RetainedRepositoryRootV1,
+    guard: &OperatingGuard,
     locator: &LocalEvaluationAuthorityLocatorV1,
     basis: &LocalCheckCurrentBasisV1,
 ) -> Result<LocalEvaluationAuthorityOutcomeV1, LocalAuthorityRefusalV1> {
+    let root = guard.root();
     require_evaluation_lock(root, locator)?;
-    local_check::evaluation_predecessor_current(root, &locator.predecessor, basis)?;
+    local_check::evaluation_predecessor_current(guard, &locator.predecessor, basis)?;
     let value = history_authority(root, locator)?;
     let head: EvaluationHead = decode(&found(
         root,
@@ -2315,7 +2316,7 @@ fn adopt_evaluation(
             return history_authority(root, locator);
         }
         let before = local_check::evaluation_predecessor_current(
-            root,
+            &guard,
             &locator.predecessor,
             &locator.adoption_basis,
         )?;
@@ -2391,7 +2392,7 @@ fn adopt_evaluation(
         interrupt();
         guard.validate()?;
         local_check::evaluation_predecessor_current(
-            root,
+            &guard,
             &locator.predecessor,
             &locator.adoption_basis,
         )?;
@@ -2407,7 +2408,7 @@ fn adopt_evaluation(
         root.rename_noreplace_durable(&pending, &terminal)
             .map_err(fs_error)?;
         guard.validate()?;
-        current_authority(root, locator, &locator.adoption_basis)
+        current_authority(&guard, locator, &locator.adoption_basis)
     })();
     authority_execution(
         result,
@@ -2570,7 +2571,7 @@ fn issue_evaluation(
             return read_issuance(root, authority, &locator, &request.reach)
                 .map(|(_, binding)| binding);
         }
-        current_authority(root, authority, &request.current_basis)?;
+        current_authority(&guard, authority, &request.current_basis)?;
         request.validate_under(&authority.terms)?;
         let issuance_now = now()?;
         horizon(&request.retention_until_utc, &issuance_now)?;
@@ -2662,7 +2663,7 @@ fn issue_evaluation(
         write_exact(root, &pending, &bytes)?;
         interrupt();
         guard.validate()?;
-        current_authority(root, authority, &request.current_basis)?;
+        current_authority(&guard, authority, &request.current_basis)?;
         root.rename_noreplace_durable(&pending, &terminal)
             .map_err(fs_error)?;
         guard.validate()?;

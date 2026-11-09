@@ -4,21 +4,22 @@ use super::local_check::{self, LocalCheckCurrentBasisV1, LocalCheckLocatorV1};
 use super::*;
 use crate::repository_durability::{RepositoryDirectoryEntryKindV1, RetainedRepositoryTreeGuardV1};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 
 const PROOF_SCHEMA: &str = "handbook.work-registration-authority-proof@1.0.0";
-const ROOTS: [&str; 4] = [
+const ROOTS: [&str; 3] = [
     ".handbook/local-charter/v1",
     ".handbook/local-operating/v1",
     ".handbook/local-operating/local-check-v1",
-    ".handbook/admission-governance/v2",
 ];
-const EXACT: [&str; 6] = [
+const EXACT: [&str; 8] = [
     ".handbook/project/charter.yaml",
     ".handbook/repository-identity.v1",
     ".handbook-initialization.v1.json",
     ".handbook-initialization-receipt.v1.json",
     ".handbook/admission-governance-project.v2.json",
+    ".handbook/admission-governance/v2/initial-terminal.json",
+    ".handbook/admission-governance/v2/initial-positive.started",
     ".handbook/admission-governance.lock",
 ];
 const INVENTORY_MAX: usize = 4096;
@@ -42,7 +43,7 @@ impl WorkRegistrationCurrentV1<'_> {
         self.tree.validate().map_err(fs_error)?;
         self.guard.validate()?;
         let current =
-            local_check::work_registration_current(self.root(), self.locator, self.basis)?;
+            local_check::work_registration_current(self.guard, self.locator, self.basis)?;
         if current.outcome_fingerprint != self.authority_fingerprint {
             return Err(refuse(
                 "work_authority_changed",
@@ -109,6 +110,7 @@ impl WorkRegistrationCurrentV1<'_> {
             initialization_lock_fingerprint: root
                 .initialization_lock_physical_fingerprint_v1()
                 .map_err(fs_error)?,
+            governance_capture: capture_selected_governance_proof(self.guard)?,
             directories: directories.into_iter().collect(),
             files,
         };
@@ -128,7 +130,7 @@ pub(crate) fn with_work_registration_current<T>(
     consume: impl FnOnce(&WorkRegistrationCurrentV1<'_>) -> Result<T, LocalAuthorityRefusalV1>,
 ) -> Result<T, LocalAuthorityRefusalV1> {
     let guard = OperatingGuard::acquire(repo.as_ref(), &locator.predecessor, false)?;
-    let outcome = local_check::work_registration_current(guard.root(), locator, basis)?;
+    let outcome = local_check::work_registration_current(&guard, locator, basis)?;
     let tree = guard
         .root()
         .retain_local_check_authority_tree_guard()
@@ -160,11 +162,11 @@ pub(crate) fn with_work_registration_establishment<T>(
     consume: impl FnOnce(&WorkRegistrationCurrentV1<'_>) -> Result<T, LocalAuthorityRefusalV1>,
 ) -> Result<T, LocalAuthorityRefusalV1> {
     let guard = OperatingGuard::acquire(repo.as_ref(), &locator.predecessor, false)?;
-    let before = local_check::work_registration_current(guard.root(), locator, basis)?;
+    let before = local_check::work_registration_current(&guard, locator, basis)?;
     guard.validate()?;
     establish_under_guard(guard.root())?;
     guard.validate()?;
-    let after = local_check::work_registration_current(guard.root(), locator, basis)?;
+    let after = local_check::work_registration_current(&guard, locator, basis)?;
     if after.outcome_fingerprint != before.outcome_fingerprint {
         return Err(refuse(
             "work_authority_changed",
@@ -196,6 +198,7 @@ pub(crate) struct WorkRegistrationAuthorityProofV1 {
     basis: LocalCheckCurrentBasisV1,
     authority_fingerprint: String,
     initialization_lock_fingerprint: String,
+    governance_capture: local_check::GovernanceAuthorityCaptureV1,
     directories: Vec<String>,
     files: Vec<WorkRegistrationAuthorityFileV1>,
 }
@@ -390,6 +393,23 @@ impl WorkRegistrationAuthorityProofV1 {
                 "captured original admission was not positively current",
             ));
         }
+        let capture = &self.governance_capture;
+        let relation = local_check::validate_captured_governance(capture, claim)?;
+        if self.file(".handbook/admission-governance-project.v2.json")?.as_bytes() != capture.anchor.as_bytes()
+            || self.file(".handbook/admission-governance/v2/initial-positive.started")?.as_bytes()
+                != serde_json::from_value::<Vec<u8>>(
+                    crate::parse_schema_json(capture.original.as_bytes()).map_err(codec)?
+                        .get("noncommit").cloned().ok_or_else(|| refuse("work_proof_basis", "Original noncommit preimage missing"))?
+                ).map_err(codec)?
+            || self.file(&receipt.terminal_path)?.as_bytes()
+                != serde_json::from_value::<Vec<u8>>(
+                    crate::parse_schema_json(capture.original.as_bytes()).map_err(codec)?
+                        .get("terminal").cloned().ok_or_else(|| refuse("work_proof_basis", "Exact terminal missing"))?
+                ).map_err(codec)?
+            || DefinitionFingerprint::from_bytes(&relation).as_str() != basis.relation_fingerprint
+        {
+            return Err(refuse("work_proof_basis", "Captured native owner evidence differs from fixed original dependencies"));
+        }
         self.relation_kind()?;
         Ok(())
     }
@@ -397,8 +417,10 @@ impl WorkRegistrationAuthorityProofV1 {
     pub(crate) fn relation_kind(
         &self,
     ) -> Result<WorkRegistrationRelationKindV1, LocalAuthorityRefusalV1> {
-        let value =
-            crate::parse_schema_json(self.file(SCOPE_CURRENT)?.as_bytes()).map_err(codec)?;
+        let capture = &self.governance_capture;
+        let claim = &self.locator.predecessor.charter.binding.initialization_claim;
+        let relation = local_check::validate_captured_governance(capture, claim)?;
+        let value = crate::parse_schema_json(&relation).map_err(codec)?;
         let object = value.as_object().ok_or_else(|| {
             refuse(
                 "work_relation",
@@ -513,7 +535,6 @@ impl WorkRegistrationAuthorityProofV1 {
                 "closed complete sorted authority proof required",
             ));
         }
-        let mut inventory = BTreeMap::new();
         for directory in &self.directories {
             validate_proof_path(directory)?;
             if !ROOTS
@@ -521,9 +542,6 @@ impl WorkRegistrationAuthorityProofV1 {
                 .any(|root| directory == root || directory.starts_with(&format!("{root}/")))
             {
                 return Err(refuse("work_proof_shape", "unexpected authority directory"));
-            }
-            if directory.starts_with(".handbook/admission-governance/v2") {
-                inventory.insert(directory.clone(), ("directory", String::new()));
             }
         }
         for file in &self.files {
@@ -560,19 +578,13 @@ impl WorkRegistrationAuthorityProofV1 {
                     "captured authority file has no declared directory",
                 ));
             }
-            if file.path.starts_with(".handbook/admission-governance/v2/") {
-                inventory.insert(file.path.clone(), ("file", file.byte_fingerprint.clone()));
-            }
         }
-        let entries = inventory
-            .into_iter()
-            .map(|(path, (kind, fingerprint))| (path, kind, fingerprint))
-            .collect::<Vec<_>>();
-        if fingerprint(
-            "handbook.local-check-governance-observation@1.0.0",
-            &entries,
-        )? != self.basis.governance_tree_fingerprint
-            || DefinitionFingerprint::from_bytes(self.file(SCOPE_CURRENT)?.as_bytes()).as_str()
+        let capture = &self.governance_capture;
+        let claim = &self.locator.predecessor.charter.binding.initialization_claim;
+        let relation = local_check::validate_captured_governance(capture, claim)?;
+        if fingerprint("handbook.local-check-governance-observation@2.0.0", capture)?
+                != self.basis.governance_tree_fingerprint
+            || DefinitionFingerprint::from_bytes(&relation).as_str()
                 != self.basis.relation_fingerprint
         {
             return Err(refuse(
@@ -583,6 +595,17 @@ impl WorkRegistrationAuthorityProofV1 {
         encode(self)?;
         Ok(())
     }
+}
+
+// A Work callback may only copy the capture populated before Work's gate;
+// it cannot start governance recovery or acquire an earlier lock.
+fn capture_selected_governance_proof(
+    guard: &OperatingGuard,
+) -> Result<local_check::GovernanceAuthorityCaptureV1, LocalAuthorityRefusalV1> {
+    let capture = guard.governance.get()
+        .ok_or_else(|| refuse("governance_capture", "Guarded current capture must precede Work"))?
+        .as_ref().map_err(Clone::clone)?;
+    Ok(capture.0.clone())
 }
 
 fn initialization_fingerprint(domain: &str, bytes: &[u8]) -> String {

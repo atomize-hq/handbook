@@ -6,9 +6,7 @@ use crate::*;
 use handbook_engine::local_authority::local_check::{
     LocalCheckCurrentBasisV1, NativeLocalCheckAuthorityV1,
 };
-use handbook_engine::{
-    ContextResolutionStackDefinition, RepositoryReadV1, RetainedRepositoryRootV1,
-};
+use handbook_engine::ContextResolutionStackDefinition;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -760,11 +758,11 @@ pub(crate) fn resolve_local_applicability_v2(
     let basis =
         resolve_project_admission_scope_v3(repo, project, ADMISSION_GOVERNANCE_SCOPE_V1, None)
             .map_err(|_| ContractError::InvalidInvariant)?;
-    let current = observe_basis(repo)?;
+    let current = observe_basis(repo, &basis)?;
     if basis
         != resolve_project_admission_scope_v3(repo, project, ADMISSION_GOVERNANCE_SCOPE_V1, None)
             .map_err(|_| ContractError::InvalidInvariant)?
-        || current != observe_basis(repo)?
+        || current != observe_basis(repo, &basis)?
     {
         return Err(ContractError::InvalidInvariant);
     }
@@ -891,19 +889,24 @@ pub(crate) fn resolve_local_applicability_v2(
         current,
     ))
 }
-fn observe_basis(repo: &Path) -> Result<LocalCheckCurrentBasisV1, ContractError> {
-    let root =
-        RetainedRepositoryRootV1::open_exact(repo).map_err(|_| ContractError::InvalidInvariant)?;
-    let bytes = match root
-        .read_regular_bounded(GOVERNANCE_CURRENT_PATH_V2, MAX_GOVERNANCE_RECORD_BYTES_V1)
-        .map_err(|_| ContractError::InvalidInvariant)?
-    {
-        RepositoryReadV1::Found(bytes) => bytes,
-        RepositoryReadV1::Absent => return Err(ContractError::InvalidInvariant),
-    };
+fn observe_basis(
+    repo: &Path,
+    basis: &ProjectAdmissionScopeBasisV3,
+) -> Result<LocalCheckCurrentBasisV1, ContractError> {
+    let bytes = match basis {
+        ProjectAdmissionScopeBasisV3::DeferredV2(value) => value.canonical_json_bytes(),
+        ProjectAdmissionScopeBasisV3::EstablishedFromDeferredV3(value) => {
+            value.canonical_json_bytes()
+        }
+        ProjectAdmissionScopeBasisV3::EstablishedV1(_) => {
+            return Err(ContractError::InvalidInvariant)
+        }
+    }
+    .map_err(|_| ContractError::InvalidInvariant)?;
     NativeLocalCheckAuthorityV1::observe_basis(repo, FingerprintV1::from_bytes(&bytes).as_str())
         .map_err(|_| ContractError::InvalidInvariant)
 }
+
 /// Private construction is owner-only; serialization exposes provenance, never
 /// a replacement for fresh applicability or a live Engine admission.
 #[derive(Clone, Debug)]

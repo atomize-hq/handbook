@@ -68,6 +68,7 @@ mod project_posture_tests;
 mod projection;
 pub mod repository_durability;
 pub mod repository_initialization;
+pub mod retained_database;
 pub mod repository_invocation_identity;
 pub mod schema_registry;
 pub mod semantic_capability_registry;

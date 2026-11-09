@@ -474,7 +474,7 @@ impl LocalInputCorrectionAdmissionV1<'_> {
         self.files.validate().map_err(fs_error)?;
         let root = self.terms.guard.root();
         current_delegation(
-            root,
+            self.terms.guard,
             self.terms.locator,
             self.delegation_locator,
             self.terms.basis,
@@ -613,7 +613,7 @@ impl NativeLocalInputCorrectionV1 {
         let guard =
             OperatingGuard::acquire(repo.as_ref(), &authority.predecessor.predecessor, false)?;
         let root = guard.root();
-        let adopted = current_delegation(root, authority, delegation, basis)?;
+        let adopted = current_delegation(&guard, authority, delegation, basis)?;
         let request = read_request(root, authority, delegation, request_locator)?;
         request.request.validate_under(authority, delegation)?;
         let decision = read_decision(root, &request, decision_locator)?;
@@ -1004,14 +1004,14 @@ fn read_delegation(
     Ok(expected)
 }
 fn current_delegation(
-    root: &RetainedRepositoryRootV1,
+    guard: &OperatingGuard,
     authority: &LocalEvaluationAuthorityLocatorV1,
     locator: &LocalInputCorrectionDelegationLocatorV1,
     basis: &LocalCheckCurrentBasisV1,
 ) -> Result<LocalInputCorrectionDelegationOutcomeV1, LocalAuthorityRefusalV1> {
-    current_authority(root, authority, basis)?;
+    current_authority(guard, authority, basis)?;
     horizon(&locator.delegation.retention_until_utc, &now()?)?;
-    read_delegation(root, authority, locator)
+    read_delegation(guard.root(), authority, locator)
 }
 fn optional(
     root: &RetainedRepositoryRootV1,
@@ -1072,7 +1072,7 @@ fn adopt_delegation(
                 ));
             }
         }
-        current_authority(root, authority, &locator.adoption_basis)?;
+        current_authority(&guard, authority, &locator.adoption_basis)?;
         horizon(&locator.delegation.retention_until_utc, &now()?)?;
         let tree = root
             .retain_local_check_authority_tree_guard()
@@ -1091,7 +1091,7 @@ fn adopt_delegation(
             require_read(&locator.delegation.reach.input_paths, &source.relative_path)?;
         }
         let files = pin_dependencies(root, &dependencies)?;
-        current_authority(root, authority, &locator.adoption_basis)?;
+        current_authority(&guard, authority, &locator.adoption_basis)?;
         let outcome = delegation_outcome(locator)?;
         if let RepositoryReadV1::Found(bytes) = optional(root, &selected_path())? {
             if bytes != encode(&outcome)? {
@@ -1117,7 +1117,7 @@ fn adopt_delegation(
         interrupt();
         tree.validate().map_err(fs_error)?;
         files.validate().map_err(fs_error)?;
-        current_authority(root, authority, &locator.adoption_basis)?;
+        current_authority(&guard, authority, &locator.adoption_basis)?;
         write_exact(
             root,
             &delegation_path(locator, "outcome.json"),
@@ -1368,7 +1368,7 @@ impl NativeLocalInputCorrectionV1 {
         delegation.validate_under(authority)?;
         let guard =
             OperatingGuard::acquire(repo.as_ref(), &authority.predecessor.predecessor, false)?;
-        let current = current_authority(guard.root(), authority, basis)?;
+        let current = current_authority(&guard, authority, basis)?;
         horizon(&delegation.retention_until_utc, &now()?)?;
         if optional(guard.root(), &selected_path())? != RepositoryReadV1::Absent {
             return Err(refuse("correction_delegation_selected", "one immutable delegation selected; recover its original locator, replacement unsupported"));
@@ -1518,7 +1518,7 @@ fn retain_request(
             return read_request(root, authority, delegation, &locator);
         }
         request.validate_under(authority, delegation)?;
-        current_delegation(root, authority, delegation, basis)?;
+        current_delegation(&guard, authority, delegation, basis)?;
         if basis != &request.current_basis {
             return Err(refuse(
                 "correction_currentness",
@@ -1532,7 +1532,7 @@ fn retain_request(
         let tree = root
             .retain_local_check_authority_tree_guard()
             .map_err(fs_error)?;
-        current_delegation(root, authority, delegation, basis)?;
+        current_delegation(&guard, authority, delegation, basis)?;
         let path = request_path(&locator, "request.json");
         let record = match optional(root, &path)? {
             RepositoryReadV1::Found(bytes) => {
@@ -1573,7 +1573,7 @@ fn retain_request(
         tree.validate().map_err(fs_error)?;
         files.validate().map_err(fs_error)?;
         candidate_files.validate().map_err(fs_error)?;
-        current_delegation(root, authority, delegation, basis)?;
+        current_delegation(&guard, authority, delegation, basis)?;
         guard.validate()?;
         write_exact(
             root,
@@ -1606,7 +1606,7 @@ fn submit_decision(
             replay = true;
             return read_decision(root, &request, &locator);
         }
-        current_delegation(root, authority, delegation, basis)?;
+        current_delegation(&guard, authority, delegation, basis)?;
         request.request.validate_under(authority, delegation)?;
         if basis != &request.request.current_basis {
             return Err(refuse(
@@ -1738,7 +1738,7 @@ fn submit_decision(
         tree.validate().map_err(fs_error)?;
         files.validate().map_err(fs_error)?;
         candidate_files.validate().map_err(fs_error)?;
-        current_delegation(root, authority, delegation, basis)?;
+        current_delegation(&guard, authority, delegation, basis)?;
         guard.validate()?;
         write_exact(
             root,

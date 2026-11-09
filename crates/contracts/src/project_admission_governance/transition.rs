@@ -179,6 +179,10 @@ fn decode_complete_v3<T: serde::de::DeserializeOwned + Serialize>(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[doc(hidden)]
 pub enum EstablishmentFaultBoundaryV3 {
+    #[cfg(feature = "test-support")]
+    NativePublish(handbook_engine::retained_database::PublicationBoundary),
+    #[cfg(feature = "test-support")]
+    NativeClosure(handbook_engine::retained_database::PublicationBoundary),
     SelectionDirectory,
     RequestDirectory,
     Request,
@@ -269,10 +273,37 @@ impl ProjectAdmissionEstablishmentV3 {
         request: &DeferredEstablishmentRequestV3,
     ) -> Result<PreparedDeferredGovernanceV3, GovernanceRefusalV1> {
         let locator = create_deferred_establishment_locator(request.clone())?;
-        let retained = exact_read_root(root.as_ref(), &request.project)?;
-        let original = deferral::original_deferred_snapshot(&retained, &request.project, None)?;
-        let history = inspect_history(&retained, &original.basis, true)?;
-        require_eligible(&retained, &original, &history, &locator)?;
+        let guard = transition_guard(root.as_ref(), &request.project)?;
+        let native = owner_lock(guard.root())?;
+        let original = require_original(&guard, &native, &request.project)?;
+        let database = super::storage::GovernanceDatabase::open(
+            &guard, &native, &original.locator.initialization_claim, "recover",
+        )?;
+        let (current, _) = super::storage::resolve_current(&database)?;
+        if current.operation != "initial-d" || current.relation != original.current
+            || locator.request.expected_deferred.outcome_fingerprint != original.basis.outcome_fingerprint
+            || locator.request.expected_deferred.relation_fingerprint != original.basis.relation_fingerprint
+        {
+            return Err(refusal("basis_conflict", "Exact current deferred predecessor required"));
+        }
+        let facts = TransitionFacts::new(&locator)?;
+        let mut source_facts = facts.staged.clone();
+        source_facts.push(facts.intent.clone());
+        source_facts.push(facts.decision.clone());
+        let (attempt, _) = database.records(
+            "deferred-g", &locator.request.request_key, locator.canonical_json_bytes()?,
+            governance_canonical_bytes(&facts.outcome)?, facts.noncommit_bytes.clone(),
+            facts.terminal.clone(), facts.staged[6].clone(), Some(original.current.clone()), source_facts,
+        )?;
+        match super::storage::resolve_original(&database, &attempt.id, &attempt.locator) {
+            Ok((_, existing)) if governance_canonical_bytes(&existing)? == governance_canonical_bytes(&attempt)? => {}
+            Ok(_) => return Err(refusal("request_conflict", "Original attempt differs")),
+            Err(error) if error.condition == "original_absent" => {}
+            Err(error) => return Err(error),
+        }
+        drop(database);
+        native.release().map_err(fs_refusal)?;
+        guard.release().map_err(fs_refusal)?;
         Ok(PreparedDeferredGovernanceV3 { locator })
     }
     pub fn establish(
@@ -284,100 +315,89 @@ impl ProjectAdmissionEstablishmentV3 {
         let mut effects = false;
         let attempt = (|| {
             validate_deferred_establishment_locator(&locator)?;
-            let _process = PROCESS_LOCK
-                .lock()
+            let _process = PROCESS_LOCK.lock()
                 .map_err(|_| refusal("lock_unavailable", "Owner mutex unavailable"))?;
             let guard = transition_guard(root.as_ref(), &locator.request.project)?;
             let native = owner_lock(guard.root())?;
             let original = require_original(&guard, &native, &locator.request.project)?;
-            let history = inspect_history(guard.root(), &original.basis, true)?;
-            if let Some(entry) = find_request(&history, &locator)? {
-                effects = true;
-                return self.resolve_locked(&guard, &native, &original, entry, &locator);
-            }
-            require_eligible(guard.root(), &original, &history, &locator)?;
-            validate_locks(&guard, &native)?;
-            effects = true;
-            let retained = guard.root();
-            retained
-                .create_directories(ESTABLISHMENT_SELECTION_PATH_V3)
-                .map_err(fs_refusal)?;
-            self.boundary(EstablishmentFaultBoundaryV3::SelectionDirectory)?;
-            retained
-                .create_directory_new_durable(&transition_request_storage_path_v3(&locator))
-                .map_err(fs_refusal)?;
-            self.boundary(EstablishmentFaultBoundaryV3::RequestDirectory)?;
-            t_write(
-                retained,
-                &locator,
-                "request.json",
-                &locator.canonical_json_bytes()?,
+            #[cfg(feature = "test-support")]
+            let positive_boundary = |at| self.boundary(EstablishmentFaultBoundaryV3::NativePublish(at));
+            let database = super::storage::GovernanceDatabase::open(
+                &guard, &native, &original.locator.initialization_claim, "recover",
             )?;
-            self.boundary(EstablishmentFaultBoundaryV3::Request)?;
-            let (previous_selection, previous_terminal) = history
-                .last()
-                .map(|entry| {
-                    (
-                        entry.selection.fingerprint().unwrap(),
-                        entry.closure.clone().unwrap(),
-                    )
-                })
-                .unwrap_or((
-                    original.basis.relation_fingerprint.clone(),
-                    original.basis.outcome_fingerprint.clone(),
-                ));
-            let selection = SelectionV3 {
-                sequence: history.len() + 1,
-                locator: locator.clone(),
-                previous_selection,
-                previous_terminal,
-            };
-            retained
-                .create_directory_new_durable(&selection_dir(selection.sequence))
-                .map_err(fs_refusal)?;
-            retained
-                .write_new_durable(
-                    &selection_path(selection.sequence, "selection.json"),
-                    &governance_canonical_bytes(&selection)?,
-                )
-                .map_err(fs_refusal)?;
-            self.boundary(EstablishmentFaultBoundaryV3::Selection)?;
+            #[cfg(feature = "test-support")]
+            let database = if matches!(self.fault, Some(EstablishmentFaultBoundaryV3::NativePublish(_)))
+                || matches!(&self.pause, Some((EstablishmentFaultBoundaryV3::NativePublish(_), _, _))) {
+                database.with_test_boundaries(Some(&positive_boundary), None)
+            } else { database };
             let facts = TransitionFacts::new(&locator)?;
-            for (i, bytes) in facts.staged.iter().enumerate() {
-                validate_locks(&guard, &native)?;
-                t_write(retained, &locator, &format!("stage-{i}.json"), bytes)?;
-                self.boundary(EstablishmentFaultBoundaryV3::Stage(i))?;
+            let mut source_facts = facts.staged.clone();
+            source_facts.push(facts.intent.clone());
+            source_facts.push(facts.decision.clone());
+            let (attempt, current) = database.records(
+                "deferred-g", &locator.request.request_key, locator.canonical_json_bytes()?,
+                governance_canonical_bytes(&facts.outcome)?, facts.noncommit_bytes.clone(),
+                facts.terminal.clone(), facts.staged[6].clone(), Some(original.current.clone()), source_facts,
+            )?;
+            let replay = match super::storage::resolve_original(&database, &attempt.id, &attempt.locator) {
+                Ok((disposition, retained)) => {
+                    if governance_canonical_bytes(&retained)? != governance_canonical_bytes(&attempt)? {
+                        return Err(refusal("request_conflict", "Exact retained original differs"));
+                    }
+                    effects = true;
+                    match disposition {
+                        handbook_engine::retained_database::OriginalDisposition::Selected => true,
+                        handbook_engine::retained_database::OriginalDisposition::NotSelected => {
+                            let closed = super::storage::close_noncommit(&database, &attempt.id, &attempt.locator, true)?;
+                            if governance_canonical_bytes(&closed)? != governance_canonical_bytes(&attempt)? {
+                                return Err(refusal("request_conflict", "Exact retained closure differs"));
+                            }
+                            super::storage::recover_original(
+                                &database, &attempt, handbook_engine::retained_database::OriginalDisposition::NotSelected, None,
+                            )?;
+                            return Ok(DeferredEstablishmentExecutionV3::NotCommitted {
+                                outcome: facts.noncommit, delivery: GovernanceDeliveryV1::Replay,
+                            });
+                        }
+                        handbook_engine::retained_database::OriginalDisposition::Conflict =>
+                            return Err(refusal("basis_conflict", "Native original conflicts with its predecessor")),
+                    }
+                }
+                Err(error) if error.condition == "original_absent" => false,
+                Err(error) if error.condition == "noncommit_closure_pending" => {
+                    effects = true;
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            };
+            if !replay {
+                let (selected, _) = super::storage::resolve_current(&database)?;
+                if selected.operation != "initial-d" || selected.relation != original.current
+                    || locator.request.expected_deferred.outcome_fingerprint != original.basis.outcome_fingerprint
+                    || locator.request.expected_deferred.relation_fingerprint != original.basis.relation_fingerprint
+                {
+                    return Err(refusal("basis_conflict", "Exact current deferred predecessor required"));
+                }
+                effects = true;
+                if super::storage::publish_original(&database, attempt.clone(), current, || self.boundary(EstablishmentFaultBoundaryV3::Selection))?
+                    != handbook_engine::retained_database::OriginalDisposition::Selected
+                {
+                    return Err(refusal("original_unselected", "Exact establishment did not select"));
+                }
             }
-            validate_locks(&guard, &native)?;
-            t_write(retained, &locator, "intent.json", &facts.intent)?;
-            self.boundary(EstablishmentFaultBoundaryV3::Intent)?;
-            let history = inspect_history(retained, &original.basis, true)?;
-            let entry = history
-                .last()
-                .ok_or_else(|| refusal("selection_missing", "Selected request disappeared"))?;
-            if entry.selection != selection
-                || entry.state.decision
-                || entry.state.noncommit
-                || entry.state.terminal
+            let (disposition, observed) = super::storage::resolve_original(&database, &attempt.id, &attempt.locator)?;
+            if disposition != handbook_engine::retained_database::OriginalDisposition::Selected
+                || governance_canonical_bytes(&observed)? != governance_canonical_bytes(&attempt)?
             {
-                return Err(refusal(
-                    "decision_conflict",
-                    "Exact selected predecision prefix differs",
-                ));
+                return Err(refusal("original_conflict", "Exact selected establishment differs"));
             }
-            require_exact_predecessor(retained, &original, &locator)?;
-            require_original(&guard, &native, &locator.request.project)?;
-            validate_locks(&guard, &native)?;
-            t_write(retained, &locator, "decision.json", &facts.decision)?;
-            self.boundary(EstablishmentFaultBoundaryV3::Decision)?;
-            self.finish(&guard, &native, &original, &selection, &facts, &entry.state)?;
-            inspect_history(retained, &original.basis, true)?;
-            self.boundary(EstablishmentFaultBoundaryV3::Reply)?;
+            super::storage::recover_original(&database, &attempt, disposition, None)?;
+            drop(database);
             native.release().map_err(fs_refusal)?;
             guard.release().map_err(fs_refusal)?;
             Ok(DeferredEstablishmentExecutionV3::Committed {
                 outcome: facts.outcome,
-                delivery: GovernanceDeliveryV1::Original,
+                delivery: if replay { GovernanceDeliveryV1::Replay } else { GovernanceDeliveryV1::Original },
             })
         })();
         match attempt {
@@ -386,6 +406,7 @@ impl ProjectAdmissionEstablishmentV3 {
             Err(error) => uncertain(&locator, error),
         }
     }
+
     pub fn resolve_request(
         &self,
         root: impl AsRef<Path>,
@@ -395,33 +416,73 @@ impl ProjectAdmissionEstablishmentV3 {
             return DeferredEstablishmentExecutionV3::Refused { refusal };
         }
         let attempt = (|| {
-            let _process = PROCESS_LOCK
-                .lock()
+            let _process = PROCESS_LOCK.lock()
                 .map_err(|_| refusal("lock_unavailable", "Owner mutex unavailable"))?;
             let guard = transition_guard(root.as_ref(), &locator.request.project)?;
             let native = owner_lock(guard.root())?;
             let original = require_original(&guard, &native, &locator.request.project)?;
-            // Historical resolution deliberately does not inspect mutable current.
-            let history = inspect_history(guard.root(), &original.basis, false)?;
-            let Some(entry) = find_request(&history, locator)? else {
-                return Err(refusal(
-                    "request_not_selected",
-                    "No complete retained selection for this exact request",
-                ));
+            #[cfg(feature = "test-support")]
+            let closure_boundary = |at| self.boundary(EstablishmentFaultBoundaryV3::NativeClosure(at));
+            let database = super::storage::GovernanceDatabase::open(
+                &guard, &native, &original.locator.initialization_claim, "recover",
+            )?;
+            #[cfg(feature = "test-support")]
+            let database = if matches!(self.fault, Some(EstablishmentFaultBoundaryV3::NativeClosure(_)))
+                || matches!(&self.pause, Some((EstablishmentFaultBoundaryV3::NativeClosure(_), _, _))) {
+                database.with_test_boundaries(None, Some(&closure_boundary))
+            } else { database };
+            let facts = TransitionFacts::new(locator)?;
+            let mut source_facts = facts.staged.clone();
+            source_facts.push(facts.intent.clone());
+            source_facts.push(facts.decision.clone());
+            let (expected, _) = database.records(
+                "deferred-g", &locator.request.request_key, locator.canonical_json_bytes()?,
+                governance_canonical_bytes(&facts.outcome)?, facts.noncommit_bytes.clone(),
+                facts.terminal.clone(), facts.staged[6].clone(), Some(original.current.clone()), source_facts,
+            )?;
+            let (disposition, observed) = match super::storage::resolve_original(
+                &database, &expected.id, &expected.locator,
+            ) {
+                Ok(result) => result,
+                Err(error) if matches!(error.condition.as_str(), "original_absent" | "noncommit_closure_pending") => (
+                    handbook_engine::retained_database::OriginalDisposition::NotSelected,
+                    super::storage::close_noncommit(&database, &expected.id, &expected.locator, true)?,
+                ),
+                Err(error) => return Err(error),
             };
-            let result = self.resolve_locked(&guard, &native, &original, entry, locator)?;
+            if governance_canonical_bytes(&observed)? != governance_canonical_bytes(&expected)? {
+                return Err(refusal("request_conflict", "Exact retained original differs"));
+            }
+            match disposition {
+                handbook_engine::retained_database::OriginalDisposition::Selected => {}
+                handbook_engine::retained_database::OriginalDisposition::NotSelected => {
+                    let closed = super::storage::close_noncommit(&database, &expected.id, &expected.locator, true)?;
+                    if governance_canonical_bytes(&closed)? != governance_canonical_bytes(&expected)? {
+                        return Err(refusal("request_conflict", "Exact retained closure differs"));
+                    }
+                    super::storage::recover_original(&database, &expected, disposition, None)?;
+                    return Ok(DeferredEstablishmentExecutionV3::NotCommitted {
+                        outcome: facts.noncommit, delivery: GovernanceDeliveryV1::Replay,
+                    });
+                }
+                handbook_engine::retained_database::OriginalDisposition::Conflict =>
+                    return Err(refusal("request_conflict", "Native original conflicts with its predecessor")),
+            }
+            super::storage::recover_original(&database, &expected, disposition, None)?;
+            drop(database);
             native.release().map_err(fs_refusal)?;
             guard.release().map_err(fs_refusal)?;
-            Ok(result)
+            Ok(DeferredEstablishmentExecutionV3::Committed {
+                outcome: facts.outcome, delivery: GovernanceDeliveryV1::Replay,
+            })
         })();
         match attempt {
             Ok(result) => result,
-            Err(error) if error.condition == "request_conflict" => {
-                DeferredEstablishmentExecutionV3::Refused { refusal: error }
-            }
+            Err(error) if error.condition == "request_conflict" => DeferredEstablishmentExecutionV3::Refused { refusal: error },
             Err(error) => uncertain(locator, error),
         }
     }
+
     fn resolve_locked(
         &self,
         guard: &RepositoryInitializationGuardV1,
@@ -598,19 +659,35 @@ impl ProjectAdmissionEstablishmentV3 {
         let guard = transition_guard(root.as_ref(), project)?;
         let native = owner_lock(guard.root())?;
         let original = require_original(&guard, &native, project)?;
-        let history = inspect_history(guard.root(), &original.basis, true)?;
-        if let Some(last) = history.last() {
-            if last.closure.is_none() {
-                self.resolve_locked(&guard, &native, &original, last, &last.selection.locator)?;
+        let database = super::storage::GovernanceDatabase::open(
+            &guard, &native, &original.locator.initialization_claim, "recover",
+        )?;
+        let (current, selected) = super::storage::resolve_current(&database)?;
+        let basis = match current.operation.as_str() {
+            "initial-d" if current.relation == original.current
+                && selected.locator == original.locator.canonical_json_bytes()? =>
+                DeferredScopeBasisV3::DeferredV2(original.basis.clone()),
+            "deferred-g" => {
+                let locator = DeferredEstablishmentLocatorV3::from_json_bytes(&selected.locator)?;
+                let facts = TransitionFacts::new(&locator)?;
+                let mut source_facts = facts.staged.clone();
+                source_facts.push(facts.intent.clone());
+                source_facts.push(facts.decision.clone());
+                let (exact, _) = database.records(
+                    "deferred-g", &locator.request.request_key, locator.canonical_json_bytes()?,
+                    governance_canonical_bytes(&facts.outcome)?, facts.noncommit_bytes.clone(),
+                    facts.terminal.clone(), facts.staged[6].clone(), Some(original.current.clone()), source_facts,
+                )?;
+                if governance_canonical_bytes(&selected)? != governance_canonical_bytes(&exact)?
+                    || locator.request.project != *project
+                    || locator.request.expected_deferred.outcome_fingerprint != original.basis.outcome_fingerprint
+                    || locator.request.expected_deferred.relation_fingerprint != original.basis.relation_fingerprint
+                {
+                    return Err(refusal("governance_currentness", "Exact established original and predecessor required"));
+                }
+                DeferredScopeBasisV3::EstablishedFromDeferredV3(facts.basis)
             }
-        }
-        let history = inspect_history(guard.root(), &original.basis, true)?;
-        let basis = if let Some(last) = history.last().filter(|e| e.state.terminal) {
-            DeferredScopeBasisV3::EstablishedFromDeferredV3(
-                TransitionFacts::new(&last.selection.locator)?.basis,
-            )
-        } else {
-            DeferredScopeBasisV3::DeferredV2(original.basis.clone())
+            _ => return Err(refusal("governance_currentness", "Unsupported selected governance relation")),
         };
         if !expected_matches(&basis, expected) {
             return Err(refusal(
@@ -618,6 +695,7 @@ impl ProjectAdmissionEstablishmentV3 {
                 "Expected exact current basis differs",
             ));
         }
+        drop(database);
         native.release().map_err(fs_refusal)?;
         guard.release().map_err(fs_refusal)?;
         Ok((basis, original.locator))
@@ -1224,7 +1302,7 @@ fn require_original(
     project: &ProjectBindingV2,
 ) -> Result<deferral::OriginalDeferredSnapshot, GovernanceRefusalV1> {
     validate_locks(guard, native)?;
-    let original = deferral::original_deferred_snapshot(guard.root(), project, Some(native))?;
+    let original = deferral::original_deferred_snapshot(guard, project, native)?;
     guard
         .require_native_terminal(
             &original.locator.initialization_claim,

@@ -199,6 +199,12 @@ impl DeferredGovernanceBasisV2 {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[doc(hidden)]
 pub enum DeferralFaultBoundaryV2 {
+    #[cfg(feature = "test-support")]
+    NativeCreate(handbook_engine::retained_database::CreationBoundary),
+    #[cfg(feature = "test-support")]
+    NativePublish(handbook_engine::retained_database::PublicationBoundary),
+    #[cfg(feature = "test-support")]
+    NativeClosure(handbook_engine::retained_database::PublicationBoundary),
     Claim,
     Reservation,
     Anchor,
@@ -399,68 +405,64 @@ impl ProjectAdmissionDeferralV2 {
                 )
                 .map_err(fs_refusal)?;
             self.boundary(DeferralFaultBoundaryV2::Anchor)?;
+            let facts = Facts::new(&locator)?;
+            retained.create_directories(GOVERNANCE_STORAGE_PATH_V2).map_err(fs_refusal)?;
+            retained.write_new_durable(
+                ".handbook/admission-governance/v2/initial-noncommit.prepared",
+                &facts.noncommit_bytes,
+            ).map_err(fs_refusal)?;
             RepositoryInvocationIdentityServiceV1::new()
                 .persist_prepared_repository_identity_locked(&guard, identity)
                 .map_err(fs_refusal)?;
             self.boundary(DeferralFaultBoundaryV2::Identity)?;
-            let facts = Facts::new(&locator)?;
-            guard.validate().map_err(fs_refusal)?;
-            native
-                .validate_at(retained, super::LOCK)
-                .map_err(fs_refusal)?;
-            retained
-                .create_directories(GOVERNANCE_STORAGE_PATH_V2)
-                .map_err(fs_refusal)?;
-            retained
-                .write_new_durable(&storage("registration.json"), &facts.registration)
-                .map_err(fs_refusal)?;
-            self.boundary(DeferralFaultBoundaryV2::Registration)?;
-            guard.validate().map_err(fs_refusal)?;
-            native
-                .validate_at(retained, super::LOCK)
-                .map_err(fs_refusal)?;
-            retained
-                .create_directories(&request_path(&locator, ""))
-                .map_err(fs_refusal)?;
-            for (i, bytes) in facts.staged.iter().enumerate() {
-                guard.validate().map_err(fs_refusal)?;
-                native
-                    .validate_at(retained, super::LOCK)
-                    .map_err(fs_refusal)?;
-                write(retained, &locator, &format!("stage-{i}.json"), bytes)?;
-                self.boundary(DeferralFaultBoundaryV2::Stage(i))?;
+            retained.write_new_durable(
+                ".handbook/admission-governance/v2/initial-terminal.prepared",
+                &facts.terminal,
+            ).map_err(fs_refusal)?;
+            #[cfg(feature = "test-support")]
+            let database = if matches!(self.fault, Some(DeferralFaultBoundaryV2::NativeCreate(_)))
+                || matches!(&self.pause, Some((DeferralFaultBoundaryV2::NativeCreate(_), _, _))) {
+                super::storage::GovernanceDatabase::open_with_creation_boundary(
+                    &guard, &native, &locator.initialization_claim,
+                    |at| self.boundary(DeferralFaultBoundaryV2::NativeCreate(at)))?
+            } else {
+                super::storage::GovernanceDatabase::open(&guard, &native, &locator.initialization_claim, "create")?
+            };
+            #[cfg(not(feature = "test-support"))]
+            let database = super::storage::GovernanceDatabase::open(
+                &guard, &native, &locator.initialization_claim, "create",
+            )?;
+            #[cfg(feature = "test-support")]
+            let positive_boundary = |at| self.boundary(DeferralFaultBoundaryV2::NativePublish(at));
+            #[cfg(feature = "test-support")]
+            let database = if matches!(self.fault, Some(DeferralFaultBoundaryV2::NativePublish(_)))
+                || matches!(&self.pause, Some((DeferralFaultBoundaryV2::NativePublish(_), _, _))) {
+                database.with_test_boundaries(Some(&positive_boundary), None)
+            } else { database };
+            let mut source_facts = vec![facts.registration.clone()];
+            source_facts.extend(facts.staged.clone());
+            source_facts.push(facts.intent.clone());
+            source_facts.push(facts.decision.clone());
+            let (original, current) = database.records(
+                "initial-d", &locator.request.request_key, locator.canonical_json_bytes()?,
+                governance_canonical_bytes(&facts.outcome)?, facts.noncommit_bytes.clone(),
+                facts.terminal.clone(), facts.staged[5].clone(), None, source_facts,
+            )?;
+            let disposition = super::storage::publish_original(&database, original, current, || {
+                retained.rename_noreplace_durable(
+                    ".handbook/admission-governance/v2/initial-noncommit.prepared",
+                    ".handbook/admission-governance/v2/initial-positive.started",
+                ).map_err(fs_refusal)
+            })?;
+            if disposition != handbook_engine::retained_database::OriginalDisposition::Selected {
+                return Err(refusal("original_unselected", "Exact initial governance selection did not commit"));
             }
-            guard.validate().map_err(fs_refusal)?;
-            native
-                .validate_at(retained, super::LOCK)
-                .map_err(fs_refusal)?;
-            write(retained, &locator, "intent.json", &facts.intent)?;
-            self.boundary(DeferralFaultBoundaryV2::Intent)?;
-            let state = inspect(retained, &native, &locator, &facts, false)?;
-            if !state.intent
-                || state.decision
-                || state.installed != 0
-                || state.live
-                || state.terminal
-                || state.noncommit
-            {
-                return Err(refusal(
-                    "initial_basis_consumed",
-                    "Decision requires the exact positive unused initial choice",
-                ));
+            let observed = self.finish(&guard, &database, &locator, &facts)?;
+            if observed != handbook_engine::retained_database::OriginalDisposition::Selected {
+                return Err(refusal("original_conflict", "Exact initial governance original differs"));
             }
-            guard.validate().map_err(fs_refusal)?;
-            native
-                .validate_at(retained, super::LOCK)
-                .map_err(fs_refusal)?;
-            guard
-                .observe_native_claim(&locator.initialization_claim)
-                .map_err(fs_refusal)?;
-            write(retained, &locator, "decision.json", &facts.decision)?;
-            self.boundary(DeferralFaultBoundaryV2::Decision)?;
-            self.finish(&guard, &native, &locator, &facts, &state)?;
-            inspect(retained, &native, &locator, &facts, true)?;
             self.boundary(DeferralFaultBoundaryV2::Reply)?;
+            drop(database);
             native.release().map_err(fs_refusal)?;
             guard.release().map_err(fs_refusal)?;
             Ok(DeferralExecutionV2::Committed {
@@ -488,104 +490,92 @@ impl ProjectAdmissionDeferralV2 {
             return DeferralExecutionV2::Refused { refusal };
         }
         let attempt = (|| {
-            let _process = PROCESS_LOCK
-                .lock()
+            let _process = PROCESS_LOCK.lock()
                 .map_err(|_| refusal("lock_unavailable", "Owner process lock unavailable"))?;
             let guard = exact_guard(root.as_ref(), &locator.project)?;
             let observed = match guard.observe_native_claim(&locator.initialization_claim) {
                 Ok(observed) => observed,
-                Err(error) if error.kind() == handbook_engine::RepositoryDurabilityErrorKindV1::CurrentValueMismatch => return Ok(DeferralExecutionV2::Refused { refusal: refusal("request_conflict", "Retained initialization claim binds different complete original content").with_project(locator.project.refusal_project()) }),
+                Err(error) if error.kind() == handbook_engine::RepositoryDurabilityErrorKindV1::CurrentValueMismatch =>
+                    return Ok(DeferralExecutionV2::Refused {
+                        refusal: refusal("request_conflict", "Retained initialization claim binds different complete original content")
+                            .with_project(locator.project.refusal_project()),
+                    }),
                 Err(error) => return Err(fs_refusal(error)),
             };
             if !observed {
-                return Err(refusal(
-                    "claim_missing",
-                    "No retained original initialization claim",
-                ));
+                return Err(refusal("claim_missing", "No retained original initialization claim"));
             }
             let facts = Facts::new(locator)?;
-            let root = guard.root();
-            let early = inspect_early(root, locator)?;
-            let native = if early {
-                None
-            } else {
-                super::require_existing_lock(root)?;
-                Some(
-                    root.acquire_exclusive_lock(super::LOCK)
-                        .map_err(fs_refusal)?,
-                )
-            };
-            if early {
+            if inspect_early(guard.root(), locator)? {
                 close_noncommit(self, &guard, None, locator, &facts)?;
                 guard.release().map_err(fs_refusal)?;
                 return Ok(DeferralExecutionV2::NotCommitted {
-                    outcome: facts.noncommit,
-                    delivery: GovernanceDeliveryV1::Replay,
+                    outcome: facts.noncommit, delivery: GovernanceDeliveryV1::Replay,
                 });
             }
-            let original = read_anchor(root, native.as_ref().unwrap())?.locator;
-            if original != *locator {
+            super::require_existing_lock(guard.root())?;
+            let native = guard.root().acquire_exclusive_lock(super::LOCK).map_err(fs_refusal)?;
+            let anchor = read_anchor(guard.root(), &native)?.locator;
+            if anchor != *locator {
                 return Ok(DeferralExecutionV2::Refused {
-                    refusal: refusal(
-                        "request_conflict",
-                        "Anchor binds different exact original content",
-                    )
-                    .with_project(original.project.refusal_project()),
+                    refusal: refusal("request_conflict", "Anchor binds different exact original content")
+                        .with_project(anchor.project.refusal_project()),
                 });
             }
-            let state = inspect_records(
-                root,
-                Some(native.as_ref().unwrap()),
-                locator,
-                &facts,
-                false,
-                true,
-            )?;
-            native
-                .as_ref()
-                .unwrap()
-                .validate_at(root, super::LOCK)
-                .map_err(fs_refusal)?;
-            let outcome = if state.terminal {
-                super::transition::validate_original_replay(root, &facts.basis)?;
-                guard
-                    .complete_native_claim(
-                        &locator.initialization_claim,
-                        RepositoryInitializationDispositionV1::Committed,
-                        &request_path(locator, "terminal.json"),
-                        &facts.terminal,
-                    )
-                    .map_err(fs_refusal)?;
-                DeferralExecutionV2::Committed {
-                    outcome: facts.outcome,
-                    delivery: GovernanceDeliveryV1::Replay,
+            const PRE: &str = ".handbook/admission-governance/v2/initial-noncommit.prepared";
+            const STARTED: &str = ".handbook/admission-governance/v2/initial-positive.started";
+            const CLOSED: &str = ".handbook/admission-governance/v2/initial-noncommit.json";
+            let pre = guard.root().read_regular_bounded(PRE, super::MAX_BYTES).map_err(fs_refusal)?;
+            let started = guard.root().read_regular_bounded(STARTED, super::MAX_BYTES).map_err(fs_refusal)?;
+            let closed = guard.root().read_regular_bounded(CLOSED, super::MAX_BYTES).map_err(fs_refusal)?;
+            match (pre, started, closed) {
+                (handbook_engine::RepositoryReadV1::Found(bytes), handbook_engine::RepositoryReadV1::Absent, handbook_engine::RepositoryReadV1::Absent)
+                    if bytes == facts.noncommit_bytes => {
+                    if guard.root().read_regular_bounded(handbook_engine::REPOSITORY_INITIALIZATION_RECEIPT_PATH_V1, super::MAX_BYTES)
+                        .map_err(fs_refusal)? != handbook_engine::RepositoryReadV1::Absent {
+                        return Err(refusal("terminal_state", "Existing claim receipt prevents new noncommit closure"));
+                    }
+                    guard.root().rename_noreplace_durable(PRE, CLOSED).map_err(fs_refusal)?;
+                    guard.complete_native_claim(&locator.initialization_claim, RepositoryInitializationDispositionV1::NotCommitted,
+                        CLOSED, &facts.noncommit_bytes).map_err(fs_refusal)?;
+                    return Ok(DeferralExecutionV2::NotCommitted { outcome: facts.noncommit, delivery: GovernanceDeliveryV1::Replay });
                 }
-            } else if state.decision {
-                self.finish(&guard, native.as_ref().unwrap(), locator, &facts, &state)?;
-                inspect(root, native.as_ref().unwrap(), locator, &facts, true)?;
-                DeferralExecutionV2::Committed {
-                    outcome: facts.outcome,
-                    delivery: GovernanceDeliveryV1::Replay,
+                (handbook_engine::RepositoryReadV1::Absent, handbook_engine::RepositoryReadV1::Absent, handbook_engine::RepositoryReadV1::Found(bytes))
+                    if bytes == facts.noncommit_bytes => {
+                    guard.complete_native_claim(&locator.initialization_claim, RepositoryInitializationDispositionV1::NotCommitted,
+                        CLOSED, &facts.noncommit_bytes).map_err(fs_refusal)?;
+                    return Ok(DeferralExecutionV2::NotCommitted { outcome: facts.noncommit, delivery: GovernanceDeliveryV1::Replay });
                 }
-            } else {
-                close_noncommit(self, &guard, native.as_ref(), locator, &facts)?;
-                DeferralExecutionV2::NotCommitted {
-                    outcome: facts.noncommit,
-                    delivery: GovernanceDeliveryV1::Replay,
-                }
-            };
-            if let Some(native) = native {
-                native.release().map_err(fs_refusal)?;
+                (handbook_engine::RepositoryReadV1::Absent, handbook_engine::RepositoryReadV1::Found(bytes), handbook_engine::RepositoryReadV1::Absent)
+                    if bytes == facts.noncommit_bytes => {}
+                _ => return Err(refusal("terminal_state", "Exact initial submission fence is unavailable")),
             }
+            #[cfg(feature = "test-support")]
+            let closure_boundary = |at| self.boundary(DeferralFaultBoundaryV2::NativeClosure(at));
+            let database = super::storage::GovernanceDatabase::open(
+                &guard, &native, &locator.initialization_claim, "recover",
+            )?;
+            #[cfg(feature = "test-support")]
+            let database = if matches!(self.fault, Some(DeferralFaultBoundaryV2::NativeClosure(_)))
+                || matches!(&self.pause, Some((DeferralFaultBoundaryV2::NativeClosure(_), _, _))) {
+                database.with_test_boundaries(None, Some(&closure_boundary))
+            } else { database };
+            let result = match self.finish(&guard, &database, locator, &facts)? {
+                handbook_engine::retained_database::OriginalDisposition::Selected =>
+                    DeferralExecutionV2::Committed { outcome: facts.outcome, delivery: GovernanceDeliveryV1::Replay },
+                handbook_engine::retained_database::OriginalDisposition::NotSelected =>
+                    DeferralExecutionV2::NotCommitted { outcome: facts.noncommit, delivery: GovernanceDeliveryV1::Replay },
+                handbook_engine::retained_database::OriginalDisposition::Conflict =>
+                    return Err(refusal("request_conflict", "Native original has a predecessor conflict")),
+            };
+            drop(database);
+            native.release().map_err(fs_refusal)?;
             guard.release().map_err(fs_refusal)?;
-            Ok(outcome)
+            Ok(result)
         })();
         match attempt {
             Ok(result) => result,
-            Err(error) => DeferralExecutionV2::Uncertain {
-                locator: locator.clone(),
-                condition: error.condition,
-            },
+            Err(error) => DeferralExecutionV2::Uncertain { locator: locator.clone(), condition: error.condition },
         }
     }
 
@@ -598,66 +588,40 @@ impl ProjectAdmissionDeferralV2 {
         expected: Option<&ExpectedDeferredBasisV2>,
     ) -> Result<DeferredGovernanceBasisV2, GovernanceRefusalV1> {
         if scope != super::ADMISSION_GOVERNANCE_SCOPE_V1 {
-            return Err(refusal(
-                "unsupported_scope",
-                "Only the exact Contracts freshness root scope is supported",
-            ));
+            return Err(refusal("unsupported_scope", "Only the exact Contracts freshness root scope is supported"));
         }
-        let _process = PROCESS_LOCK
-            .lock()
+        let _process = PROCESS_LOCK.lock()
             .map_err(|_| refusal("lock_unavailable", "Owner process lock unavailable"))?;
         let guard = exact_guard(root.as_ref(), project)?;
-        let root = guard.root();
-        super::require_existing_lock(root)?;
-        let native = root
-            .acquire_exclusive_lock(super::LOCK)
-            .map_err(fs_refusal)?;
-        let locator = read_anchor(root, &native)?.locator;
+        super::require_existing_lock(guard.root())?;
+        let native = guard.root().acquire_exclusive_lock(super::LOCK).map_err(fs_refusal)?;
+        let locator = read_anchor(guard.root(), &native)?.locator;
         validate_deferral_locator(&locator)?;
         if locator.project != *project {
-            return Err(refusal(
-                "project_substituted",
-                "Anchor binds a different exact project",
-            ));
-        }
-        if !guard
-            .observe_native_claim(&locator.initialization_claim)
-            .map_err(fs_refusal)?
-        {
-            return Err(refusal("claim_missing", "Original claim unavailable"));
+            return Err(refusal("project_substituted", "Anchor binds a different exact project"));
         }
         let facts = Facts::new(&locator)?;
-        let state = inspect(root, &native, &locator, &facts, false)?;
-        native.validate_at(root, super::LOCK).map_err(fs_refusal)?;
-        if !state.terminal {
-            if !state.decision {
-                return Err(refusal(
-                    "governance_not_committed",
-                    "Initial choice has no committed deferral",
-                ));
-            }
-            self.finish(&guard, &native, &locator, &facts, &state)?;
+        let database = super::storage::GovernanceDatabase::open(
+            &guard, &native, &locator.initialization_claim, "recover",
+        )?;
+        let (current, original) = super::storage::resolve_current(&database)?;
+        if current.operation != "initial-d" || current.relation != facts.staged[5]
+            || original.locator != locator.canonical_json_bytes()?
+        {
+            return Err(refusal("governance_currentness", "Exact initial deferral is not current"));
         }
-        guard.validate().map_err(fs_refusal)?;
-        native.validate_at(root, super::LOCK).map_err(fs_refusal)?;
-        inspect(root, &native, &locator, &facts, true)?;
-        guard
-            .complete_native_claim(
-                &locator.initialization_claim,
-                RepositoryInitializationDispositionV1::Committed,
-                &request_path(&locator, "terminal.json"),
-                &facts.terminal,
-            )
-            .map_err(fs_refusal)?;
+        if self.finish(&guard, &database, &locator, &facts)?
+            != handbook_engine::retained_database::OriginalDisposition::Selected
+        {
+            return Err(refusal("governance_not_committed", "Initial choice is not committed"));
+        }
         if expected.is_some_and(|expected| {
             expected.outcome_fingerprint != facts.basis.outcome_fingerprint
                 || expected.relation_fingerprint != facts.basis.relation_fingerprint
         }) {
-            return Err(refusal(
-                "basis_conflict",
-                "Expected exact current outcome/relation differs",
-            ));
+            return Err(refusal("basis_conflict", "Expected exact current outcome/relation differs"));
         }
+        drop(database);
         native.release().map_err(fs_refusal)?;
         guard.release().map_err(fs_refusal)?;
         Ok(facts.basis)
@@ -666,41 +630,85 @@ impl ProjectAdmissionDeferralV2 {
     fn finish(
         &self,
         guard: &RepositoryInitializationGuardV1,
-        native: &handbook_engine::RepositoryExclusiveLockV1,
+        database: &super::storage::GovernanceDatabase<'_>,
         locator: &DeferralRequestLocatorV2,
         facts: &Facts,
-        state: &State,
-    ) -> Result<(), GovernanceRefusalV1> {
-        let root = guard.root();
-        for (i, target) in TARGETS.iter().enumerate().skip(state.installed) {
-            guard.validate().map_err(fs_refusal)?;
-            native.validate_at(root, super::LOCK).map_err(fs_refusal)?;
-            write(root, locator, target, &facts.staged[i])?;
-            self.boundary(DeferralFaultBoundaryV2::Installation(i))?;
+    ) -> Result<handbook_engine::retained_database::OriginalDisposition, GovernanceRefusalV1> {
+        use handbook_engine::retained_database::OriginalDisposition;
+        let mut source_facts = vec![facts.registration.clone()];
+        source_facts.extend(facts.staged.clone());
+        source_facts.push(facts.intent.clone());
+        source_facts.push(facts.decision.clone());
+        let (expected, _) = database.records(
+            "initial-d", &locator.request.request_key, locator.canonical_json_bytes()?,
+            governance_canonical_bytes(&facts.outcome)?, facts.noncommit_bytes.clone(),
+            facts.terminal.clone(), facts.staged[5].clone(), None, source_facts,
+        )?;
+        let (disposition, actual) = match super::storage::resolve_original(
+            database, &expected.id, &expected.locator,
+        ) {
+            Ok(result) => result,
+            Err(error) if matches!(error.condition.as_str(), "original_absent" | "noncommit_closure_pending") =>
+                (OriginalDisposition::NotSelected,
+                    super::storage::close_noncommit(database, &expected.id, &expected.locator, true)?),
+            Err(error) => return Err(error),
+        };
+        if governance_canonical_bytes(&actual)? != governance_canonical_bytes(&expected)? {
+            return Err(refusal("original_conflict", "Exact initial owner facts differ"));
         }
-        guard.validate().map_err(fs_refusal)?;
-        native.validate_at(root, super::LOCK).map_err(fs_refusal)?;
-        if !state.live {
-            root.write_new_durable(GOVERNANCE_CURRENT_PATH_V2, &facts.staged[5])
-                .map_err(fs_refusal)?;
-            self.boundary(DeferralFaultBoundaryV2::CurrentRelation)?;
+        const PRE: &str = ".handbook/admission-governance/v2/initial-noncommit.prepared";
+        const STARTED: &str = ".handbook/admission-governance/v2/initial-positive.started";
+        const CLOSED: &str = ".handbook/admission-governance/v2/initial-noncommit.json";
+        let (claim_disposition, terminal) = match disposition {
+            OriginalDisposition::Selected => {
+                if guard.root().read_regular_bounded(PRE, super::MAX_BYTES).map_err(fs_refusal)? != handbook_engine::RepositoryReadV1::Absent
+                    || guard.root().read_regular_bounded(STARTED, super::MAX_BYTES).map_err(fs_refusal)? != handbook_engine::RepositoryReadV1::Found(facts.noncommit_bytes.clone())
+                    || guard.root().read_regular_bounded(CLOSED, super::MAX_BYTES).map_err(fs_refusal)? != handbook_engine::RepositoryReadV1::Absent
+                { return Err(refusal("terminal_state", "Exact consumed initial submission preimage required")); }
+                (RepositoryInitializationDispositionV1::Committed, &facts.terminal)
+            }
+            OriginalDisposition::NotSelected => {
+                let closed = super::storage::close_noncommit(database, &expected.id, &expected.locator, true)?;
+                if governance_canonical_bytes(&closed)? != governance_canonical_bytes(&expected)? {
+                    return Err(refusal("original_conflict", "Exact initial closure differs"));
+                }
+                match (guard.root().read_regular_bounded(STARTED, super::MAX_BYTES).map_err(fs_refusal)?,
+                    guard.root().read_regular_bounded(CLOSED, super::MAX_BYTES).map_err(fs_refusal)?) {
+                    (handbook_engine::RepositoryReadV1::Found(bytes), handbook_engine::RepositoryReadV1::Absent) if bytes == facts.noncommit_bytes =>
+                        guard.root().rename_noreplace_durable(STARTED, CLOSED).map_err(fs_refusal)?,
+                    (handbook_engine::RepositoryReadV1::Absent, handbook_engine::RepositoryReadV1::Found(bytes)) if bytes == facts.noncommit_bytes => {}
+                    _ => return Err(refusal("terminal_state", "Exact noncommit preimage or witness required")),
+                }
+                guard.complete_native_claim(&locator.initialization_claim, RepositoryInitializationDispositionV1::NotCommitted,
+                    CLOSED, &facts.noncommit_bytes).map_err(fs_refusal)?;
+                super::storage::recover_original(database, &expected, disposition.clone(),
+                    Some((CLOSED, &facts.noncommit_bytes, RepositoryInitializationDispositionV1::NotCommitted)))?;
+                return Ok(disposition);
+            }
+            OriginalDisposition::Conflict => return Err(refusal("request_conflict", "Native original has a predecessor conflict")),
+        };
+        const WITNESS: &str = ".handbook/admission-governance/v2/initial-terminal.json";
+        const PREPARED: &str = ".handbook/admission-governance/v2/initial-terminal.prepared";
+        let source = guard.root().read_regular_bounded(PREPARED, super::MAX_BYTES).map_err(fs_refusal)?;
+        let witness = guard.root().read_regular_bounded(WITNESS, super::MAX_BYTES).map_err(fs_refusal)?;
+        match (source, witness) {
+            (handbook_engine::RepositoryReadV1::Found(bytes), handbook_engine::RepositoryReadV1::Absent)
+                if bytes == *terminal => {
+                guard.validate().map_err(fs_refusal)?;
+                guard.root().rename_noreplace_durable(PREPARED, WITNESS).map_err(fs_refusal)?;
+            }
+            (handbook_engine::RepositoryReadV1::Absent, handbook_engine::RepositoryReadV1::Found(bytes))
+                if bytes == *terminal => {}
+            _ => return Err(refusal("terminal_state", "Exact prepared or consumed initialization witness required")),
         }
-        guard.validate().map_err(fs_refusal)?;
-        native.validate_at(root, super::LOCK).map_err(fs_refusal)?;
-        if !state.terminal {
-            write(root, locator, "terminal.json", &facts.terminal)?;
-            self.boundary(DeferralFaultBoundaryV2::Terminal)?;
-        }
-        guard
-            .complete_native_claim(
-                &locator.initialization_claim,
-                RepositoryInitializationDispositionV1::Committed,
-                &request_path(locator, "terminal.json"),
-                &facts.terminal,
-            )
+        self.boundary(DeferralFaultBoundaryV2::Terminal)?;
+        guard.complete_native_claim(&locator.initialization_claim, claim_disposition, WITNESS, terminal)
             .map_err(fs_refusal)?;
-        self.boundary(DeferralFaultBoundaryV2::ClaimReceipt)
+        self.boundary(DeferralFaultBoundaryV2::ClaimReceipt)?;
+        super::storage::recover_original(database, &expected, disposition.clone(), Some((WITNESS, terminal, claim_disposition)))?;
+        Ok(disposition)
     }
+
 }
 
 struct Facts {
@@ -1292,61 +1300,40 @@ pub(super) struct OriginalDeferredSnapshot {
     pub terminal_path: String,
 }
 pub(super) fn original_deferred_snapshot(
-    root: &RetainedRepositoryRootV1,
+    guard: &RepositoryInitializationGuardV1,
     project: &ProjectBindingV2,
-    native: Option<&handbook_engine::RepositoryExclusiveLockV1>,
+    native: &handbook_engine::RepositoryExclusiveLockV1,
 ) -> Result<OriginalDeferredSnapshot, GovernanceRefusalV1> {
-    let anchor = match native {
-        Some(native) => read_anchor(root, native)?,
-        None => read_anchor_record(root)?,
-    };
+    let anchor = read_anchor(guard.root(), native)?;
     if anchor.locator.project != *project {
-        return Err(refusal(
-            "project_substituted",
-            "Original registration differs",
-        ));
+        return Err(refusal("project_substituted", "Original registration differs"));
     }
     let facts = Facts::new(&anchor.locator)?;
-    let state = inspect_records(root, native, &anchor.locator, &facts, false, true)?;
-    if !state.terminal || !state.decision || state.noncommit {
-        return Err(refusal(
-            "deferred_predecessor_unavailable",
-            "Original D must be positively committed",
-        ));
-    }
-    // Native locks are inspected by metadata: reading a held Windows byte-range
-    // lock is not a supported way to establish its presence/generation.
-    if !root
-        .list_directory_bounded("", 4096)
-        .map_err(fs_refusal)?
-        .iter()
-        .any(|entry| {
-            entry.name() == handbook_engine::REPOSITORY_INITIALIZATION_LOCK_PATH_V1
-                && entry.kind() == RepositoryDirectoryEntryKindV1::RegularFile
-        })
+    let database = super::storage::GovernanceDatabase::open(
+        guard, native, &anchor.locator.initialization_claim, "recover",
+    )?;
+    let mut source_facts = vec![facts.registration.clone()];
+    source_facts.extend(facts.staged.clone());
+    source_facts.push(facts.intent.clone());
+    source_facts.push(facts.decision.clone());
+    let (expected, _) = database.records(
+        "initial-d", &anchor.locator.request.request_key, anchor.locator.canonical_json_bytes()?,
+        governance_canonical_bytes(&facts.outcome)?, facts.noncommit_bytes.clone(),
+        facts.terminal.clone(), facts.staged[5].clone(), None, source_facts,
+    )?;
+    let (disposition, actual) = super::storage::resolve_original(&database, &expected.id, &expected.locator)?;
+    if disposition != handbook_engine::retained_database::OriginalDisposition::Selected
+        || governance_canonical_bytes(&actual)? != governance_canonical_bytes(&expected)?
     {
-        return Err(refusal(
-            "original_lock_unavailable",
-            "Original root guard is absent",
-        ));
+        return Err(refusal("deferred_predecessor_unavailable", "Original D must be positively committed"));
     }
-    for path in [
-        handbook_engine::REPOSITORY_INITIALIZATION_CLAIM_PATH_V1,
-        handbook_engine::REPOSITORY_INITIALIZATION_RECEIPT_PATH_V1,
-    ] {
-        if super::read(root, path)?.is_none() {
-            return Err(refusal(
-                "original_claim_unavailable",
-                "Original claim, receipt and root guard must remain retained",
-            ));
-        }
-    }
-    let terminal_path = request_path(&anchor.locator, "terminal.json");
+    let terminal_path = ".handbook/admission-governance/v2/initial-terminal.json".to_owned();
+    guard.require_native_terminal(
+        &anchor.locator.initialization_claim, RepositoryInitializationDispositionV1::Committed,
+        &terminal_path, &facts.terminal,
+    ).map_err(fs_refusal)?;
     Ok(OriginalDeferredSnapshot {
-        locator: anchor.locator,
-        basis: facts.basis,
-        current: facts.staged[5].clone(),
-        terminal: facts.terminal,
-        terminal_path,
+        locator: anchor.locator, basis: facts.basis, current: facts.staged[5].clone(),
+        terminal: facts.terminal, terminal_path,
     })
 }

@@ -13,7 +13,7 @@ name = "handbook_contracts"
 path = "src/lib.rs"
 
 [features]
-test-support = []
+test-support = ["handbook-engine/test-support"]
 
 [dependencies]
 handbook-engine = { path = "../engine" }

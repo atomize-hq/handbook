@@ -153,6 +153,15 @@ impl HandbookSdkV1 {
     pub fn initialize_project_governance_with_fault_for_testing(&self, prepared: PreparedInitialProjectGovernanceV1, fault: GovernanceTestFaultV1) -> ProjectGovernanceExecutionV1 {
         convert_execution(owner::ProjectGovernanceV1::new().initialize_with_fault_for_testing(&self.repo_root, prepared.prepared, fault))
     }
+    pub fn resolve_project_governance_request_with_fault_for_testing(
+        &self, locator: &ProjectGovernanceLocatorV1, fault: GovernanceTestFaultV1,
+    ) -> ProjectGovernanceExecutionV1 {
+        if let Err(refusal) = locator.canonical_json_bytes() {
+            return ProjectGovernanceExecutionV1::Refused { refusal };
+        }
+        convert_execution(owner::ProjectGovernanceV1::new()
+            .resolve_project_governance_request_with_fault_for_testing(&self.repo_root, &to_owner(locator), fault))
+    }
     pub fn establish_project_governance_with_fault_for_testing(&self, prepared: PreparedProjectGovernanceEstablishmentV1, fault: GovernanceTestFaultV1) -> ProjectGovernanceExecutionV1 {
         convert_execution(owner::ProjectGovernanceV1::new().establish_with_fault_for_testing(&self.repo_root, prepared.prepared, fault))
     }

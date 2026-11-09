@@ -476,6 +476,7 @@ pub enum GovernanceTestFaultV1 {
     Initial(GovernanceFaultBoundaryV1),
     Deferred(DeferralFaultBoundaryV2),
     Establishment(EstablishmentFaultBoundaryV3),
+    PauseInitial(GovernanceFaultBoundaryV1, std::path::PathBuf, std::path::PathBuf),
     PauseDeferred(DeferralFaultBoundaryV2, std::path::PathBuf, std::path::PathBuf),
     PauseEstablishment(EstablishmentFaultBoundaryV3, std::path::PathBuf, std::path::PathBuf),
 }
@@ -487,7 +488,44 @@ impl ProjectGovernanceV1 {
             (InitialPrepared::Deferred(value), GovernanceTestFaultV1::Deferred(boundary)) => convert_deferral(ProjectAdmissionDeferralV2::new().with_fault_for_testing(boundary).initialize(root, value), fallback),
             (InitialPrepared::Deferred(value), GovernanceTestFaultV1::PauseDeferred(boundary, ready, release)) => convert_deferral(ProjectAdmissionDeferralV2::new().with_pause_for_testing(boundary, ready, release).initialize(root, value), fallback),
             (InitialPrepared::Established(value), GovernanceTestFaultV1::Initial(boundary)) => convert_initial(ProjectAdmissionGovernanceV1::new().with_fault_for_testing(boundary).initialize(root, value), fallback),
+            (InitialPrepared::Established(value), GovernanceTestFaultV1::PauseInitial(boundary, ready, release)) => convert_initial(ProjectAdmissionGovernanceV1::new().with_pause_for_testing(boundary, ready, release).initialize(root, value), fallback),
             _ => ProjectGovernanceExecutionV1::Refused { refusal: GovernanceRefusalV1::new("test_fault_mismatch", "Fault does not apply to this prepared operation") },
+        }
+    }
+    pub fn resolve_project_governance_request_with_fault_for_testing(
+        &self, root: &std::path::Path, locator: &ProjectGovernanceLocatorV1, fault: GovernanceTestFaultV1,
+    ) -> ProjectGovernanceExecutionV1 {
+        if let Err(refusal) = validate_native_locator(locator) {
+            return ProjectGovernanceExecutionV1::Refused { refusal };
+        }
+        match (locator, fault) {
+            (ProjectGovernanceLocatorV1::InitializeEstablished(value),
+             GovernanceTestFaultV1::PauseInitial(boundary @ GovernanceFaultBoundaryV1::NativeClosure(_), ready, release)) => {
+                let native = match super::semantic_types::translate(value) {
+                    Ok(value) => value, Err(refusal) => return ProjectGovernanceExecutionV1::Refused { refusal },
+                };
+                convert_initial(ProjectAdmissionGovernanceV1::new()
+                    .with_pause_for_testing(boundary, ready, release).resolve_request(root, &native), locator.clone())
+            }
+            (ProjectGovernanceLocatorV1::InitializeDeferred(value),
+             GovernanceTestFaultV1::PauseDeferred(boundary @ DeferralFaultBoundaryV2::NativeClosure(_), ready, release)) => {
+                let native = match super::semantic_types::translate(value) {
+                    Ok(value) => value, Err(refusal) => return ProjectGovernanceExecutionV1::Refused { refusal },
+                };
+                convert_deferral(ProjectAdmissionDeferralV2::new()
+                    .with_pause_for_testing(boundary, ready, release).resolve_request(root, &native), locator.clone())
+            }
+            (ProjectGovernanceLocatorV1::EstablishDeferred(value),
+             GovernanceTestFaultV1::PauseEstablishment(boundary @ EstablishmentFaultBoundaryV3::NativeClosure(_), ready, release)) => {
+                let native = match super::semantic_types::translate(value) {
+                    Ok(value) => value, Err(refusal) => return ProjectGovernanceExecutionV1::Refused { refusal },
+                };
+                convert_establishment(ProjectAdmissionEstablishmentV3::new()
+                    .with_pause_for_testing(boundary, ready, release).resolve_request(root, &native), locator.clone())
+            }
+            _ => ProjectGovernanceExecutionV1::Refused {
+                refusal: GovernanceRefusalV1::new("test_fault_mismatch", "Exact native closure fault required"),
+            },
         }
     }
     pub fn establish_with_fault_for_testing(&self, root: &std::path::Path, prepared: PreparedProjectGovernanceEstablishmentV1, fault: GovernanceTestFaultV1) -> ProjectGovernanceExecutionV1 {
