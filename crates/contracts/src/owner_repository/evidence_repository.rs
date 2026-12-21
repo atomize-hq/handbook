@@ -542,6 +542,10 @@ impl ContractOwnerRepositoryV1 {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the commit retains its separate evidence and currentness inputs"
+    )]
     fn commit_evidence<C: SourceCurrentnessPortV1>(
         &self,
         prepared: PreparedEvidenceAppendV1,

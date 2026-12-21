@@ -274,6 +274,10 @@ impl DockLocalEvaluationAttemptTerminalV1 {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "retain the versioned local evaluation attempt outcome variants"
+)]
 pub enum DockLocalEvaluationAttemptOutcomeV1 {
     Absent,
     EffectUncertain {
@@ -1243,7 +1247,8 @@ impl DockLocalEvaluationOwnerV1 {
         for (proof, expected) in proofs.iter().zip(manifest.implementation_bundle().files()) {
             let path = format!("{package_root}/{}", expected.path().as_str());
             reach.read(&path)?;
-            if proof != &json!({"path":path,"length":expected.length(),"sha256":expected.sha256()}) {
+            if proof != &json!({"path":path,"length":expected.length(),"sha256":expected.sha256()})
+            {
                 return Err(substituted());
             }
             checkpoint
@@ -1259,14 +1264,15 @@ impl DockLocalEvaluationOwnerV1 {
     ) -> Result<Option<Vec<u8>>, DockLocalEvaluationErrorV1> {
         reach.read(path)?;
         let read = if let Some(admission) = native_member_admission_v1(path)? {
-            self.root.read_native_manifest_member_v1(&admission, path)
+            self.root
+                .read_native_manifest_member_v1(&admission, path)
                 .map_err(map_native_member_read_error_v1)?
         } else {
-            self.root.read_regular_bounded(path, native_read_limit(path)?)
+            self.root
+                .read_regular_bounded(path, native_read_limit(path)?)
                 .map_err(|_| unavailable())?
         };
-        match read
-        {
+        match read {
             RepositoryReadV1::Found(bytes) => Ok(Some(bytes)),
             RepositoryReadV1::Absent => Ok(None),
         }
@@ -1614,16 +1620,22 @@ fn covers(declared: &str, actual: &str) -> bool {
                     .is_some_and(|tail| tail.starts_with('/'))
         })
 }
-fn production_native_admission_v1(
-) -> Result<handbook_engine::repository_durability::RepositoryNativeManifestAdmissionV1, DockLocalEvaluationErrorV1> {
+fn production_native_admission_v1() -> Result<
+    handbook_engine::repository_durability::RepositoryNativeManifestAdmissionV1,
+    DockLocalEvaluationErrorV1,
+> {
     handbook_engine::repository_durability::admit_native_production_manifest_v1(
         crate::registry::production_manifest_bytes_v1(),
-    ).map_err(|_| substituted())
+    )
+    .map_err(|_| substituted())
 }
 
 fn native_dependencies_admission_v1(
     dependencies: &LocalDefinitionDependenciesV2,
-) -> Result<handbook_engine::repository_durability::RepositoryNativeManifestAdmissionV1, DockLocalEvaluationErrorV1> {
+) -> Result<
+    handbook_engine::repository_durability::RepositoryNativeManifestAdmissionV1,
+    DockLocalEvaluationErrorV1,
+> {
     let admission = production_native_admission_v1()?;
     let manifest = crate::registry::production_manifest_v1();
     if dependencies.validator.manifest != manifest.binding()
@@ -1637,14 +1649,20 @@ fn native_dependencies_admission_v1(
 
 fn native_member_admission_v1(
     path: &str,
-) -> Result<Option<handbook_engine::repository_durability::RepositoryNativeManifestAdmissionV1>, DockLocalEvaluationErrorV1> {
+) -> Result<
+    Option<handbook_engine::repository_durability::RepositoryNativeManifestAdmissionV1>,
+    DockLocalEvaluationErrorV1,
+> {
     let manifest = crate::registry::production_manifest_v1();
     let package_root = format!(
         "{DOCK_LOCAL_EVALUATION_ROOT_V1}/packages/{}/",
         fingerprint_hex(manifest.implementation_bundle().bundle_fingerprint())
     );
     let is_member = path.strip_prefix(&package_root).is_some_and(|relative| {
-        manifest.implementation_bundle().files().iter()
+        manifest
+            .implementation_bundle()
+            .files()
+            .iter()
             .any(|member| member.path().as_str() == relative)
     });
     if is_member {
@@ -1822,16 +1840,28 @@ mod tests {
                 .root
                 .create_directories(path.rsplit_once('/').unwrap().0)
                 .unwrap();
-            let expected = manifest.implementation_bundle().files().iter()
-                .find(|member| member.path().as_str() == relative).unwrap();
+            let expected = manifest
+                .implementation_bundle()
+                .files()
+                .iter()
+                .find(|member| member.path().as_str() == relative)
+                .unwrap();
             assert_eq!(bytes.len() as u64, expected.length());
             assert_eq!(&fingerprint_bytes(&bytes), expected.sha256());
             owner.write_exact(&path, &bytes).unwrap();
             owner.write_exact(&path, &bytes).unwrap();
-            assert_eq!(owner.root.read_native_manifest_member_v1(&native_admission, &path).unwrap(),
-                RepositoryReadV1::Found(bytes.clone()));
+            assert_eq!(
+                owner
+                    .root
+                    .read_native_manifest_member_v1(&native_admission, &path)
+                    .unwrap(),
+                RepositoryReadV1::Found(bytes.clone())
+            );
             if bytes.len() > MAX_NATIVE_ARTIFACT_BYTES {
-                assert!(owner.root.read_regular_bounded(&path, MAX_NATIVE_ARTIFACT_BYTES).is_err());
+                assert!(owner
+                    .root
+                    .read_regular_bounded(&path, MAX_NATIVE_ARTIFACT_BYTES)
+                    .is_err());
             }
             assert_eq!(
                 owner.read_optional(&path, &reach()).unwrap(),
@@ -1849,8 +1879,10 @@ mod tests {
         let (artifact_path, artifact) = largest.unwrap();
         if host_target_tuple_v1() == "x86_64-unknown-linux-gnu" {
             assert_eq!(artifact.len(), 37_053_312);
-            assert_eq!(fingerprint_bytes(&artifact).as_str(),
-                "sha256:8750a2295d63b4e8ce9c0e3e8ecb0017651b6a88576489c23bd2973a0b4a7523");
+            assert_eq!(
+                fingerprint_bytes(&artifact).as_str(),
+                "sha256:8750a2295d63b4e8ce9c0e3e8ecb0017651b6a88576489c23bd2973a0b4a7523"
+            );
             assert!(artifact.len() > MAX_NATIVE_ARTIFACT_BYTES);
         }
         if cfg!(target_os = "windows") {

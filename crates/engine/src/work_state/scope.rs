@@ -196,6 +196,10 @@ pub struct WorkExplicitScopeV1 {
 /// retained variant is only historical decoding; new preparation requires Explicit.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Preserve the public scope variant payloads and retained wire dispatch"
+)]
 pub enum WorkRegistrationScopeV1 {
     Explicit(WorkExplicitScopeV1),
     RetainedOrdinary(WorkCompositionV1),

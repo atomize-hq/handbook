@@ -8,12 +8,20 @@ mod store;
 mod submitted;
 mod transaction;
 mod types;
-pub use health::{check_work_object_paths_v1, WorkObjectPathHealthTerminalV1, WorkObjectPathHealthV1, WorkObjectPathHealthObservationV1};
+pub use file_native::{
+    MaintenanceBudget as WorkMaintenanceBudgetV1, MaintenanceProgress as WorkMaintenanceProgressV1,
+};
+pub use health::{
+    check_work_object_paths_v1, WorkObjectPathHealthObservationV1, WorkObjectPathHealthTerminalV1,
+    WorkObjectPathHealthV1,
+};
 pub use kind::*;
 pub use scope::*;
 pub use submitted::*;
-pub use transaction::{NativeWorkStateV1, WorkWriteBoundaryV1, WorkStorageStatisticsV1,WorkStorageSnapshotV1,WorkHistoryPageV1,WorkHistoryRecordV1,WorkRetainedOutcomeV1};
-pub use file_native::{MaintenanceBudget as WorkMaintenanceBudgetV1, MaintenanceProgress as WorkMaintenanceProgressV1};
+pub use transaction::{
+    NativeWorkStateV1, WorkHistoryPageV1, WorkHistoryRecordV1, WorkRetainedOutcomeV1,
+    WorkStorageSnapshotV1, WorkStorageStatisticsV1, WorkWriteBoundaryV1,
+};
 pub use types::*;
 
 use crate::local_authority::{refuse, LocalAuthorityRefusalV1};

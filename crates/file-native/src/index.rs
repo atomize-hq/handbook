@@ -260,7 +260,7 @@ fn put_batch_path(
     updates: &[(String, Vec<u8>)],
     depth: usize,
 ) -> Result<Vec<Written>> {
-    if depth >= usize::from(MAX_HEIGHT) + 1 {
+    if depth > usize::from(MAX_HEIGHT) {
         return Err("disk batch update path exceeds depth limit".into());
     }
     let node = read_node(store, id, expected)?;
@@ -551,7 +551,7 @@ fn decode_node(bytes: &[u8]) -> Result<Node> {
         1 => {
             let height = c.take(1)?[0];
             let n = c.u16()?;
-            if n < 2 || n > FANOUT {
+            if !(2..=FANOUT).contains(&n) {
                 return Err("codec:branch-count".into());
             }
             let mut children = Vec::with_capacity(n);

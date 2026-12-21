@@ -96,11 +96,8 @@ fn actual_pending_handbook_work_remains_pending_after_sdk_and_cli_observation() 
     use handbook_engine::work_state::{NativeWorkStateV1, WorkWriteBoundaryV1};
     use handbook_sdk::work_state::{WorkDispositionV1, WorkObjectPathHealthTerminalV1};
     use handbook_sdk::HandbookSdkV1;
-    fn inventory(
-        root: &Path,
-        directory: &Path,
-        rows: &mut Vec<(String, bool, Vec<u8>, u64, u64, u32)>,
-    ) {
+    type InventoryRow = (String, bool, Vec<u8>, u64, u64, u32);
+    fn inventory(root: &Path, directory: &Path, rows: &mut Vec<InventoryRow>) {
         let mut paths: Vec<_> = fs::read_dir(directory)
             .unwrap()
             .map(|e| e.unwrap().path())

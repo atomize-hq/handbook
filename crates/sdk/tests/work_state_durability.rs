@@ -124,7 +124,10 @@ fn govern(sdk: &HandbookSdkV1, initial: &LocalInitialSetupLocatorV1) {
             sdk.prepare_project_governance_establishment(&request)
                 .unwrap()
         ),
-        ProjectGovernanceExecutionV1::Committed { outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_), .. }
+        ProjectGovernanceExecutionV1::Committed {
+            outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_),
+            ..
+        }
     ));
 }
 fn revoke(sdk: &HandbookSdkV1, grant: &WorkGrantLocatorV1) {
@@ -253,11 +256,17 @@ fn registration_every_prefix_crosses_original_successor_governance_revocation_an
                     WorkCurrentItemV1::Open(_)
                 ));
             }
-            if at==B::PublicationAttempt {
+            if at == B::PublicationAttempt {
                 // Native Owned contains exact terminal evidence before outputs;
                 // recovery uses explicit negative proof, never an absent marker.
-                assert_eq!(sdk.resolve_work_registration_request(&loc).disposition,
-                    if expected==WorkDispositionV1::Committed{WorkDispositionV1::Replayed}else{expected.clone()});
+                assert_eq!(
+                    sdk.resolve_work_registration_request(&loc).disposition,
+                    if expected == WorkDispositionV1::Committed {
+                        WorkDispositionV1::Replayed
+                    } else {
+                        expected
+                    }
+                );
             }
             if expected == WorkDispositionV1::NonCommitted && transition == 2 {
                 let g = activate(&sdk, &initial, &check, "grant-G", Some(&grant));
@@ -1218,7 +1227,10 @@ fn zero_free_slots_close_accepted_item_and_authority_without_reusing_history_slo
             sdk.register_work_item(overflow).disposition,
             WorkDispositionV1::Committed
         );
-        assert_eq!(sdk.work_storage_statistics().unwrap().live_records,if authority_last {41}else{43});
+        assert_eq!(
+            sdk.work_storage_statistics().unwrap().live_records,
+            if authority_last { 41 } else { 43 }
+        );
         let original = retained.unwrap();
         assert_eq!(
             sdk.recover_work_registration_request(&original).disposition,

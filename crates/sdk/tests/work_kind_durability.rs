@@ -472,15 +472,52 @@ fn combined_saturation_closes_accepted_definition_and_kind_item_without_fresh_sl
             .disposition,
         WorkDispositionV1::Replayed
     );
-    let fresh_item = sdk.prepare_work_registration(&initial,&grant,input(&grant,&binding,"fresh-overflow")).unwrap();
-    assert_eq!(sdk.register_work_item(fresh_item).disposition,WorkDispositionV1::Committed);
-    let fresh=definition("project.kind.leaf@3.0.0");
-    let prepared=sdk.prepare_work_kind_establishment(&initial,&check,fresh.clone(),approval(&sdk,&initial,&check,&fresh,"fresh-kind-overflow")).unwrap();
-    assert_eq!(sdk.establish_work_kind(prepared).disposition,WorkDispositionV1::Committed);
-    let prepared=sdk.prepare_work_registration_terms(&initial,&check,terms(&check,"fresh-authority-overflow"),WorkTermsTransitionV1::ScopeChange(&grant)).unwrap();
-    let successor=prepared.locator().clone();assert_eq!(sdk.activate_work_registration_terms(prepared).disposition,WorkDispositionV1::Committed);
-    let revocation=sdk.prepare_work_registration_revocation(&successor,"fresh-revoke-overflow",&successor.terms.principal,"human.revoke","Fresh revocation beyond old capacity").unwrap();
-    assert_eq!(sdk.revoke_work_registration_terms(&revocation).disposition,WorkDispositionV1::Committed);
+    let fresh_item = sdk
+        .prepare_work_registration(&initial, &grant, input(&grant, &binding, "fresh-overflow"))
+        .unwrap();
+    assert_eq!(
+        sdk.register_work_item(fresh_item).disposition,
+        WorkDispositionV1::Committed
+    );
+    let fresh = definition("project.kind.leaf@3.0.0");
+    let prepared = sdk
+        .prepare_work_kind_establishment(
+            &initial,
+            &check,
+            fresh.clone(),
+            approval(&sdk, &initial, &check, &fresh, "fresh-kind-overflow"),
+        )
+        .unwrap();
+    assert_eq!(
+        sdk.establish_work_kind(prepared).disposition,
+        WorkDispositionV1::Committed
+    );
+    let prepared = sdk
+        .prepare_work_registration_terms(
+            &initial,
+            &check,
+            terms(&check, "fresh-authority-overflow"),
+            WorkTermsTransitionV1::ScopeChange(&grant),
+        )
+        .unwrap();
+    let successor = prepared.locator().clone();
+    assert_eq!(
+        sdk.activate_work_registration_terms(prepared).disposition,
+        WorkDispositionV1::Committed
+    );
+    let revocation = sdk
+        .prepare_work_registration_revocation(
+            &successor,
+            "fresh-revoke-overflow",
+            &successor.terms.principal,
+            "human.revoke",
+            "Fresh revocation beyond old capacity",
+        )
+        .unwrap();
+    assert_eq!(
+        sdk.revoke_work_registration_terms(&revocation).disposition,
+        WorkDispositionV1::Committed
+    );
     assert!(matches!(
         sdk.resolve_work_kind(&binding).unwrap(),
         WorkCurrentKindV1::Committed(_)
@@ -490,9 +527,9 @@ fn combined_saturation_closes_accepted_definition_and_kind_item_without_fresh_sl
             .unwrap(),
         WorkCurrentItemV1::Open(_)
     ));
-    let statistics=sdk.work_storage_statistics().unwrap();
-    assert_eq!(statistics.live_records,30);
-    assert_eq!(statistics.retained_original_outcomes,36);
+    let statistics = sdk.work_storage_statistics().unwrap();
+    assert_eq!(statistics.live_records, 30);
+    assert_eq!(statistics.retained_original_outcomes, 36);
 }
 
 fn child(repo: &Path, mode: &str, pause: Option<B>) -> std::process::Child {

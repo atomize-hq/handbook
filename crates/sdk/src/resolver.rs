@@ -221,7 +221,11 @@ pub(crate) fn resolve_packet(
     )
     .map_err(CompilerError::Manifest)?;
 
-    Ok(ResolverResult {
+    Ok(project_flow_result(result))
+}
+
+pub(crate) fn project_flow_result(result: handbook_flow::ResolverResult) -> ResolverResult {
+    ResolverResult {
         c04_result_version: result.c04_result_version,
         c03_schema_version: result.c03_schema_version,
         c03_manifest_generation_version: result.c03_manifest_generation_version,
@@ -237,7 +241,7 @@ pub(crate) fn resolve_packet(
         },
         refusal: result.refusal.map(map_refusal),
         blockers: result.blockers.into_iter().map(map_blocker).collect(),
-    })
+    }
 }
 
 fn map_packet_result(value: handbook_flow::PacketResult) -> PacketResult {

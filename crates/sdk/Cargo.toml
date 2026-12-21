@@ -29,6 +29,7 @@ default = []
 governance-test-support = ["handbook-contracts/test-support"]
 contract-schema-generation = ["dep:schemars"]
 dock-test-support = ["handbook-dock/test-support", "dep:serde_json_canonicalizer"]
+flow-rendering-test-support = []
 
 [dependencies]
 handbook-contracts = { path = "../contracts", version = "0.1.0" }

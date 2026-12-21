@@ -193,7 +193,8 @@ pub fn supplied_initial_request() -> LocalInitialSetupRequestV1 {
         deferral: InitialDeferralRequestV1::human_approved(
             "packet2-deferral",
             "The supplied test human approved this exact scoped deferral.",
-        ).unwrap(),
+        )
+        .unwrap(),
         charter: NativeLocalCharterRequestV1 {
             request_key: "packet2-charter".into(),
             intake: CharterIntakeEnvelope {

@@ -1,7 +1,7 @@
 mod admission_governance_support;
 use admission_governance_support::*;
-use handbook_sdk::admission_governance::*;
 use handbook_contracts::project_admission_governance::*;
+use handbook_sdk::admission_governance::*;
 use handbook_sdk::{HandbookSdkV1, SetupMode, SetupRequest};
 use std::collections::BTreeMap;
 use std::fs;
@@ -66,8 +66,7 @@ fn retained_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
 fn approved_deferral_reopens_with_exact_owner_basis_and_original_replay() {
     let root = tempdir().unwrap();
     let sdk = HandbookSdkV1::open(root.path());
-    let prepared = prepare_initial_deferred(&sdk, &input("defer-once"))
-        .unwrap();
+    let prepared = prepare_initial_deferred(&sdk, &input("defer-once")).unwrap();
     let serialized = prepared.locator().canonical_json_bytes().unwrap();
     let locator = DeferralRequestLocatorV2::from_json_bytes(&serialized).unwrap();
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
@@ -84,9 +83,11 @@ fn approved_deferral_reopens_with_exact_owner_basis_and_original_replay() {
     drop(sdk);
     let reopened = HandbookSdkV1::open(root.path());
     let binding = ProjectAdmissionBindingV2::ScopedChoiceV2(locator.project.clone());
-    let basis = current_scoped_assertion(&reopened, &binding, ADMISSION_GOVERNANCE_SCOPE_V1, None)
-        .unwrap();
-    let ProjectAdmissionScopeBasisV2::Deferred(owner) = basis else { panic!("expected deferred basis") };
+    let basis =
+        current_scoped_assertion(&reopened, &binding, ADMISSION_GOVERNANCE_SCOPE_V1, None).unwrap();
+    let ProjectAdmissionScopeBasisV2::Deferred(owner) = basis else {
+        panic!("expected deferred basis")
+    };
     assert!(owner.never_established);
     assert_eq!(owner.outcome_fingerprint, original.outcome_fingerprint);
     assert_eq!(
@@ -104,12 +105,13 @@ fn approved_deferral_reopens_with_exact_owner_basis_and_original_replay() {
     ));
     assert_eq!(committed(replay), original);
     assert_eq!(retained_files(root.path()), before);
-    assert!(current_scoped_assertion(&reopened,
-            &binding,
-            "contracts.evidence-freshness-policy/other",
-            None
-        )
-        .is_err());
+    assert!(current_scoped_assertion(
+        &reopened,
+        &binding,
+        "contracts.evidence-freshness-policy/other",
+        None
+    )
+    .is_err());
 }
 
 #[test]
@@ -117,8 +119,7 @@ fn actual_refresh_reset_retains_claim_locks_history_and_deferral() {
     let root = tempdir().unwrap();
     fs::create_dir(root.path().join(".git")).unwrap();
     let sdk = HandbookSdkV1::open(root.path());
-    let prepared = prepare_initial_deferred(&sdk, &input("reset-deferred"))
-        .unwrap();
+    let prepared = prepare_initial_deferred(&sdk, &input("reset-deferred")).unwrap();
     let locator = prepared.locator().clone();
     let original = committed(initialize_deferred(&sdk, prepared));
     let before = retained_files(root.path());
@@ -141,12 +142,13 @@ fn actual_refresh_reset_retains_claim_locks_history_and_deferral() {
         original
     );
     assert!(matches!(
-        current_scoped_assertion(&reopened,
-                &ProjectAdmissionBindingV2::ScopedChoiceV2(locator.project),
-                ADMISSION_GOVERNANCE_SCOPE_V1,
-                None
-            )
-            .unwrap(),
+        current_scoped_assertion(
+            &reopened,
+            &ProjectAdmissionBindingV2::ScopedChoiceV2(locator.project),
+            ADMISSION_GOVERNANCE_SCOPE_V1,
+            None
+        )
+        .unwrap(),
         ProjectAdmissionScopeBasisV2::Deferred(_)
     ));
 }
@@ -164,8 +166,7 @@ fn lost_consumer_reply_restores_only_original_request_resolution() {
     }
     let root = tempdir().unwrap();
     let sdk = HandbookSdkV1::open(root.path());
-    let prepared = prepare_initial_deferred(&sdk, &input("lost-reply"))
-        .unwrap();
+    let prepared = prepare_initial_deferred(&sdk, &input("lost-reply")).unwrap();
     let serialized = prepared.locator().canonical_json_bytes().unwrap();
     let original = initialize_deferred(&sdk, prepared);
     assert!(matches!(original, DeferralExecutionV2::Committed { .. }));
@@ -180,22 +181,22 @@ fn lost_consumer_reply_restores_only_original_request_resolution() {
         outcome
     );
     assert_eq!(retained_files(root.path()), before);
-    assert!(prepare_initial_deferred(&sdk, &input("retry"))
-        .is_err());
-    assert!(prepare_initial_established(&sdk, &GovernanceRequestInputV1::standalone_freshness(
+    assert!(prepare_initial_deferred(&sdk, &input("retry")).is_err());
+    assert!(prepare_initial_established(
+        &sdk,
+        &GovernanceRequestInputV1::standalone_freshness(
             300,
             "new-governance",
             "Old deferral does not approve governance terms"
-        ))
-        .is_err());
+        )
+    )
+    .is_err());
 }
 
 #[test]
 #[cfg(feature = "governance-test-support")]
 fn owner_outcomes_refusals_and_advisory_claims_are_preserved_by_sdk() {
-    use handbook_contracts::project_admission_governance::{
-        DeferralFaultBoundaryV2,
-    };
+    use handbook_contracts::project_admission_governance::DeferralFaultBoundaryV2;
     for (boundary, expected_commit) in [
         (DeferralFaultBoundaryV2::Claim, false),
         (DeferralFaultBoundaryV2::Decision, true),
@@ -208,8 +209,14 @@ fn owner_outcomes_refusals_and_advisory_claims_are_preserved_by_sdk() {
         request.instruction.asserted_delegation = Some("advisory claim only".into());
         let prepared = prepare_initial_deferred(&sdk, &request).unwrap();
         let locator = prepared.locator().clone();
-        let interrupted = initialize_deferred_with_fault(&sdk, prepared, GovernanceTestFaultV1::Deferred(boundary));
-        assert!(matches!(&interrupted, DeferralExecutionV2::Uncertain { locator: original, .. } if original == &locator));
+        let interrupted = initialize_deferred_with_fault(
+            &sdk,
+            prepared,
+            GovernanceTestFaultV1::Deferred(boundary),
+        );
+        assert!(
+            matches!(&interrupted, DeferralExecutionV2::Uncertain { locator: original, .. } if original == &locator)
+        );
         let wire = serde_json::to_vec(&interrupted).unwrap();
         assert_eq!(
             serde_json::from_slice::<DeferralExecutionV2>(&wire).unwrap(),
@@ -255,9 +262,7 @@ fn owner_outcomes_refusals_and_advisory_claims_are_preserved_by_sdk() {
 #[test]
 #[cfg(feature = "governance-test-support")]
 fn retained_noncommit_witness_freezes_initialization_after_partial_claim_loss() {
-    use handbook_contracts::project_admission_governance::{
-        DeferralFaultBoundaryV2,
-    };
+    use handbook_contracts::project_admission_governance::DeferralFaultBoundaryV2;
     use handbook_engine::{
         RepositoryInvocationIdentityServiceV1, REPOSITORY_INITIALIZATION_CLAIM_PATH_V1,
         REPOSITORY_INITIALIZATION_LOCK_PATH_V1, REPOSITORY_INITIALIZATION_RECEIPT_PATH_V1,
@@ -271,12 +276,15 @@ fn retained_noncommit_witness_freezes_initialization_after_partial_claim_loss() 
             "competing-establishment",
             "Approved initial establishment terms",
         );
-        let old_establishment = prepare_initial_established(&sdk, &establishment)
-            .unwrap();
+        let old_establishment = prepare_initial_established(&sdk, &establishment).unwrap();
         let prepared = prepare_initial_deferred(&sdk, &input("retained-noncommit")).unwrap();
         let locator = prepared.locator().clone();
         assert!(matches!(
-            initialize_deferred_with_fault(&sdk, prepared, GovernanceTestFaultV1::Deferred(DeferralFaultBoundaryV2::Claim)),
+            initialize_deferred_with_fault(
+                &sdk,
+                prepared,
+                GovernanceTestFaultV1::Deferred(DeferralFaultBoundaryV2::Claim)
+            ),
             DeferralExecutionV2::Uncertain { .. }
         ));
         assert!(matches!(
@@ -290,10 +298,8 @@ fn retained_noncommit_witness_freezes_initialization_after_partial_claim_loss() 
         }
         let before = retained_files(root.path());
         let reopened = HandbookSdkV1::open(root.path());
-        assert!(prepare_initial_established(&reopened, &establishment)
-            .is_err());
-        assert!(prepare_initial_deferred(&reopened, &input("fresh-again"))
-            .is_err());
+        assert!(prepare_initial_established(&reopened, &establishment).is_err());
+        assert!(prepare_initial_deferred(&reopened, &input("fresh-again")).is_err());
         assert!(matches!(
             initialize_established(&reopened, old_establishment),
             GovernanceExecutionV1::Refused { .. }
@@ -329,13 +335,11 @@ fn retained_noncommit_witness_freezes_initialization_after_partial_claim_loss() 
 fn exact_expected_basis_and_explicit_version_tags_cannot_expand_scope() {
     let root = tempdir().unwrap();
     let sdk = HandbookSdkV1::open(root.path());
-    let prepared = prepare_initial_deferred(&sdk, &input("exact-basis"))
-        .unwrap();
+    let prepared = prepare_initial_deferred(&sdk, &input("exact-basis")).unwrap();
     let locator = prepared.locator().clone();
     let outcome = committed(initialize_deferred(&sdk, prepared));
     let binding = ProjectAdmissionBindingV2::ScopedChoiceV2(locator.project.clone());
-    let basis = current_scoped_assertion(&sdk, &binding, &locator.request.scope, None)
-        .unwrap();
+    let basis = current_scoped_assertion(&sdk, &binding, &locator.request.scope, None).unwrap();
     let ProjectAdmissionScopeBasisV2::Deferred(deferred) = &basis else {
         panic!("deferred basis")
     };
@@ -344,22 +348,23 @@ fn exact_expected_basis_and_explicit_version_tags_cannot_expand_scope() {
         relation_fingerprint: deferred.relation_fingerprint.clone(),
     });
     assert_eq!(
-        current_scoped_assertion(&sdk, &binding, &locator.request.scope, Some(&expected))
-            .unwrap(),
+        current_scoped_assertion(&sdk, &binding, &locator.request.scope, Some(&expected)).unwrap(),
         basis
     );
     if let ExpectedProjectAdmissionBasisV2::ScopedChoiceV2(inner) = &mut expected {
         inner.relation_fingerprint =
             FingerprintV1::parse(&format!("sha256:{}", "0".repeat(64))).unwrap();
     }
-    assert!(current_scoped_assertion(&sdk, &binding, &locator.request.scope, Some(&expected))
-        .is_err());
+    assert!(
+        current_scoped_assertion(&sdk, &binding, &locator.request.scope, Some(&expected)).is_err()
+    );
     let wrong_tag = ExpectedProjectAdmissionBasisV2::EstablishedV1(ExpectedGovernanceBasisV1 {
         configuration_fingerprint: deferred.deferral_fingerprint.clone(),
         outcome_fingerprint: deferred.outcome_fingerprint.clone(),
     });
-    assert!(current_scoped_assertion(&sdk, &binding, &locator.request.scope, Some(&wrong_tag))
-        .is_err());
+    assert!(
+        current_scoped_assertion(&sdk, &binding, &locator.request.scope, Some(&wrong_tag)).is_err()
+    );
     let wire = binding.canonical_json_bytes().unwrap();
     assert_eq!(
         ProjectAdmissionBindingV2::from_json_bytes(&wire).unwrap(),
@@ -370,33 +375,38 @@ fn exact_expected_basis_and_explicit_version_tags_cannot_expand_scope() {
     assert!(
         ProjectAdmissionBindingV2::from_json_bytes(&serde_json::to_vec(&wrong).unwrap()).is_err()
     );
-    assert!(current_scoped_assertion(&sdk,
-            &ProjectAdmissionBindingV2::ScopedChoiceV2(locator.project),
-            "contracts.other-policy/root",
-            None
-        )
-        .is_err());
+    assert!(current_scoped_assertion(
+        &sdk,
+        &ProjectAdmissionBindingV2::ScopedChoiceV2(locator.project),
+        "contracts.other-policy/root",
+        None
+    )
+    .is_err());
 }
 
 #[test]
 fn explicit_v1_resolution_still_returns_owner_establishment() {
     let root = tempdir().unwrap();
     let sdk = HandbookSdkV1::open(root.path());
-    let prepared = prepare_initial_established(&sdk, &GovernanceRequestInputV1::standalone_freshness(
+    let prepared = prepare_initial_established(
+        &sdk,
+        &GovernanceRequestInputV1::standalone_freshness(
             7200,
             "establish-v1",
             "Human approves exact v1 governance",
-        ))
-        .unwrap();
+        ),
+    )
+    .unwrap();
     let locator = prepared.locator().clone();
     assert!(matches!(
         initialize_established(&sdk, prepared),
         GovernanceExecutionV1::Committed { .. }
     ));
-    let expected_owner = current_initial_established(&sdk, &locator.project, &locator.request.scope, None)
-        .unwrap();
+    let expected_owner =
+        current_initial_established(&sdk, &locator.project, &locator.request.scope, None).unwrap();
     assert_eq!(
-        current_scoped_assertion(&sdk,
+        current_scoped_assertion(
+            &sdk,
             &ProjectAdmissionBindingV2::EstablishedV1(locator.project),
             &locator.request.scope,
             None
@@ -406,6 +416,13 @@ fn explicit_v1_resolution_still_returns_owner_establishment() {
     );
 }
 
+#[cfg_attr(
+    not(feature = "governance-test-support"),
+    allow(
+        dead_code,
+        reason = "retain the feature-gated process test wait helper"
+    )
+)]
 fn wait_file(path: &Path) {
     let started = std::time::Instant::now();
     while !path.exists() {
@@ -427,18 +444,20 @@ fn sdk_deferral_process_worker() {
     let control = std::path::PathBuf::from(std::env::var_os("HCM_SCOPED_SDK_CONTROL").unwrap());
     let sdk = HandbookSdkV1::open(&root);
     // The paused winner is owner-injected; competing deferral uses the SDK.
-    let native_winner = if mode == "winner" { Some(prepare_initial_deferred(&sdk, &input(&mode)).unwrap()) } else { None };
+    let native_winner = if mode == "winner" {
+        Some(prepare_initial_deferred(&sdk, &input(&mode)).unwrap())
+    } else {
+        None
+    };
     let deferral = if mode == "defer" {
-        Some(
-            prepare_initial_deferred(&sdk, &input(&mode))
-                .unwrap(),
-        )
+        Some(prepare_initial_deferred(&sdk, &input(&mode)).unwrap())
     } else {
         None
     };
     let establishment = if mode == "establish" {
         Some(
-            prepare_initial_established(&sdk,
+            prepare_initial_established(
+                &sdk,
                 &GovernanceRequestInputV1::standalone_freshness(
                     300,
                     "competing-v1",
@@ -455,9 +474,7 @@ fn sdk_deferral_process_worker() {
     fs::write(control.join(format!("{mode}.attempt")), b"attempt").unwrap();
     let result = match mode.as_str() {
         "winner" => {
-            use handbook_contracts::project_admission_governance::{
-                DeferralFaultBoundaryV2,
-            };
+            use handbook_contracts::project_admission_governance::DeferralFaultBoundaryV2;
             let boundary = match std::env::var("HCM_SCOPED_SDK_BOUNDARY").unwrap().as_str() {
                 "claim" => DeferralFaultBoundaryV2::Claim,
                 "reservation" => DeferralFaultBoundaryV2::Reservation,
@@ -470,19 +487,21 @@ fn sdk_deferral_process_worker() {
                 prepared.locator().canonical_json_bytes().unwrap(),
             )
             .unwrap();
-            serde_json::to_value(
-                initialize_deferred_with_fault(&sdk, prepared, GovernanceTestFaultV1::PauseDeferred(boundary, control.join("winner.paused"), control.join("winner.release"))),
-            )
+            serde_json::to_value(initialize_deferred_with_fault(
+                &sdk,
+                prepared,
+                GovernanceTestFaultV1::PauseDeferred(
+                    boundary,
+                    control.join("winner.paused"),
+                    control.join("winner.release"),
+                ),
+            ))
             .unwrap()
         }
-        "defer" => {
-            serde_json::to_value(initialize_deferred(&sdk, deferral.unwrap()))
-                .unwrap()
+        "defer" => serde_json::to_value(initialize_deferred(&sdk, deferral.unwrap())).unwrap(),
+        "establish" => {
+            serde_json::to_value(initialize_established(&sdk, establishment.unwrap())).unwrap()
         }
-        "establish" => serde_json::to_value(
-            initialize_established(&sdk, establishment.unwrap()),
-        )
-        .unwrap(),
         "init" | "refresh" => {
             let result = sdk.run_setup(&SetupRequest {
                 mode: if mode == "init" {
@@ -514,6 +533,13 @@ fn sdk_deferral_process_worker() {
     .unwrap();
 }
 
+#[cfg_attr(
+    not(feature = "governance-test-support"),
+    allow(
+        dead_code,
+        reason = "retain the feature-gated process test worker helper"
+    )
+)]
 fn worker(root: &Path, control: &Path, mode: &str, boundary: &str) -> std::process::Child {
     std::process::Command::new(std::env::current_exe().unwrap())
         .args([
@@ -608,7 +634,8 @@ fn native_deferral_serializes_sdk_init_refresh_establishment_and_direct_identity
             committed(serde_json::from_value(result("winner")).unwrap())
         );
         assert!(matches!(
-            current_scoped_assertion(&sdk,
+            current_scoped_assertion(
+                &sdk,
                 &ProjectAdmissionBindingV2::ScopedChoiceV2(locator.project),
                 ADMISSION_GOVERNANCE_SCOPE_V1,
                 None

@@ -12,6 +12,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
+#[allow(
+    dead_code,
+    reason = "retain path and source details for trusted repository read failures"
+)]
 pub(crate) enum RepoRelativeFileAccessError {
     Missing(PathBuf),
     SymlinkNotAllowed(PathBuf),
@@ -99,6 +103,7 @@ impl<'a> CompilerWorkspace<'a> {
         })
     }
 
+    #[allow(dead_code, reason = "retain the trusted repository file reading path")]
     pub(crate) fn read_string(
         &self,
         relative_path: &NormalizedRepoRelativePath,

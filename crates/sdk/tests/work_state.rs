@@ -99,7 +99,10 @@ fn establish_governance(sdk: &HandbookSdkV1, initial: &LocalInitialSetupLocatorV
             sdk.prepare_project_governance_establishment(&request)
                 .unwrap(),
         ),
-        ProjectGovernanceExecutionV1::Committed { outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_), .. }
+        ProjectGovernanceExecutionV1::Committed {
+            outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_),
+            ..
+        }
     ));
 }
 
@@ -896,7 +899,10 @@ fn d_to_g_requires_explicit_predecessor_and_never_substitutes_old_request_author
             sdk.prepare_project_governance_establishment(&request)
                 .unwrap()
         ),
-        ProjectGovernanceExecutionV1::Committed { outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_), .. }
+        ProjectGovernanceExecutionV1::Committed {
+            outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_),
+            ..
+        }
     ));
     assert!(sdk
         .resolve_current_work_registration_terms(&initial, &d)

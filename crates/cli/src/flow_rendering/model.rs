@@ -13,6 +13,10 @@ pub enum RenderSurface {
 
 #[cfg(all(test, unix))]
 impl RenderSurface {
+    #[allow(
+        dead_code,
+        reason = "retain the test-only render surface ordering helper"
+    )]
     pub const fn order(self) -> usize {
         match self {
             RenderSurface::Markdown => 0,
@@ -23,6 +27,7 @@ impl RenderSurface {
 }
 
 #[cfg(all(test, unix))]
+#[allow(dead_code, reason = "retain the test-only render surface list")]
 pub const fn ordered_surfaces() -> [RenderSurface; 3] {
     [
         RenderSurface::Markdown,

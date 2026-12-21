@@ -20,6 +20,10 @@ pub enum ProjectAdmissionBindingV3 {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "retain the versioned admission scope basis variants"
+)]
 pub enum ProjectAdmissionScopeBasisV3 {
     EstablishedV1(ActiveGovernanceBasisV1),
     DeferredV2(DeferredGovernanceBasisV2),

@@ -1,8 +1,7 @@
+use super::database::{db_error, WorkFs};
 use super::*;
-use super::database::{WorkFs,db_error};
 use crate::{RepositoryExclusiveLockV1, RepositoryReadV1, RetainedRepositoryRootV1};
 use std::cell::Cell;
-
 
 pub(super) const LOCK: &str = ".handbook/work-state/work.lock";
 const ANCHOR: &str = ".handbook-work-state.v1.json";
@@ -99,14 +98,30 @@ pub(super) struct WorkLock<'a> {
     lock: RepositoryExclusiveLockV1,
     pub owner: Owner,
     pub db: file_native::Database<WorkFs<'a>>,
-    proof:crate::RepositoryExactFilesCheckpointV1<'a>,
+    proof: crate::RepositoryExactFilesCheckpointV1<'a>,
 }
 impl WorkLock<'_> {
     pub fn validate(&self) -> Result<(), LocalAuthorityRefusalV1> {
         self.proof.validate().map_err(fs_error)?;
-        let entries=self.root.list_directory_bounded(WORK_STATE_ROOT_V1,2).map_err(fs_error)?;
-        if entries.len()!=2 || entries.iter().any(|entry| !matches!((entry.name(),entry.kind()),("owner.json",crate::RepositoryDirectoryEntryKindV1::RegularFile)|("database",crate::RepositoryDirectoryEntryKindV1::Directory))) {
-            return Err(refuse("work_inventory","closed current-format owner root required"));
+        let entries = self
+            .root
+            .list_directory_bounded(WORK_STATE_ROOT_V1, 2)
+            .map_err(fs_error)?;
+        if entries.len() != 2
+            || entries.iter().any(|entry| {
+                !matches!(
+                    (entry.name(), entry.kind()),
+                    (
+                        "owner.json",
+                        crate::RepositoryDirectoryEntryKindV1::RegularFile
+                    ) | ("database", crate::RepositoryDirectoryEntryKindV1::Directory)
+                )
+            })
+        {
+            return Err(refuse(
+                "work_inventory",
+                "closed current-format owner root required",
+            ));
         }
         self.lock.validate_at(self.root, LOCK).map_err(fs_error)?;
         if self.lock.physical_fingerprint_v1().map_err(fs_error)? != self.owner.lock_fingerprint
@@ -147,9 +162,23 @@ pub(super) fn open<'a>(
     let lock = root
         .acquire_existing_exclusive_lock_v1(LOCK)
         .map_err(fs_error)?;
-    let db = file_native::Database::open_for_recovery(WorkFs {root,prefix:format!("{WORK_STATE_ROOT_V1}/database"),physical:owner.physical.clone()},&owner.identity).map_err(db_error)?;
-    let proof=owner_proof(root)?;
-    let result = WorkLock { root, lock, owner, db, proof };
+    let db = file_native::Database::open_for_recovery(
+        WorkFs {
+            root,
+            prefix: format!("{WORK_STATE_ROOT_V1}/database"),
+            physical: owner.physical.clone(),
+        },
+        &owner.identity,
+    )
+    .map_err(db_error)?;
+    let proof = owner_proof(root)?;
+    let result = WorkLock {
+        root,
+        lock,
+        owner,
+        db,
+        proof,
+    };
     result.validate()?;
     Ok(result)
 }
@@ -251,15 +280,19 @@ pub(super) fn establish<'a>(
         ..candidate
     };
     write_exact(root, &stage_owner, &encode(&owner)?)?;
-    let database_path=format!("{STAGE}/v1/database");
-    let io=WorkFs {root,prefix:database_path.clone(),physical:owner.physical.clone()};
-    if stage_owner_present && optional(root,&format!("{database_path}/CREATING.json"))?.is_some() {
-        file_native::Database::resume_creation(io,&owner.identity).map_err(db_error)?;
+    let database_path = format!("{STAGE}/v1/database");
+    let io = WorkFs {
+        root,
+        prefix: database_path.clone(),
+        physical: owner.physical.clone(),
+    };
+    if stage_owner_present && optional(root, &format!("{database_path}/CREATING.json"))?.is_some() {
+        file_native::Database::resume_creation(io, &owner.identity).map_err(db_error)?;
     } else if stage_owner_present {
-        file_native::Database::open(io,&owner.identity).map_err(db_error)?;
+        file_native::Database::open(io, &owner.identity).map_err(db_error)?;
     } else {
         root.create_directories(&database_path).map_err(fs_error)?;
-        file_native::Database::create(io,&owner.identity).map_err(db_error)?;
+        file_native::Database::create(io, &owner.identity).map_err(db_error)?;
     }
     write_exact(root, &stage_owner, &encode(&owner)?)?;
     retained.validate_at(root, &stage_lock).map_err(fs_error)?;
@@ -307,13 +340,33 @@ pub(super) fn write_exact(
     }
 }
 
-pub(super) fn validate_reader_owner(root:&RetainedRepositoryRootV1,owner:&Owner)->Result<(),LocalAuthorityRefusalV1>{
-    if required(root,OWNER)?!=encode(owner)? || required(root,ANCHOR)?!=encode(owner)? || required(root,BOOT)?!=encode(&owner.bootstrap)? || root.governance_physical_root_fingerprint_v1().map_err(fs_error)?!=owner.physical || root.existing_lock_physical_fingerprint_v1(LOCK).map_err(fs_error)?!=owner.lock_fingerprint {
-        return Err(refuse("work_owner_substituted","original retained reader root/owner/lock required"));
+pub(super) fn validate_reader_owner(
+    root: &RetainedRepositoryRootV1,
+    owner: &Owner,
+) -> Result<(), LocalAuthorityRefusalV1> {
+    if required(root, OWNER)? != encode(owner)?
+        || required(root, ANCHOR)? != encode(owner)?
+        || required(root, BOOT)? != encode(&owner.bootstrap)?
+        || root
+            .governance_physical_root_fingerprint_v1()
+            .map_err(fs_error)?
+            != owner.physical
+        || root
+            .existing_lock_physical_fingerprint_v1(LOCK)
+            .map_err(fs_error)?
+            != owner.lock_fingerprint
+    {
+        return Err(refuse(
+            "work_owner_substituted",
+            "original retained reader root/owner/lock required",
+        ));
     }
     Ok(())
 }
 
-pub(super) fn owner_proof(root:&RetainedRepositoryRootV1)->Result<crate::RepositoryExactFilesCheckpointV1<'_>,LocalAuthorityRefusalV1>{
-    root.retain_exact_files_checkpoint_v1(&[BOOT,ANCHOR,OWNER]).map_err(fs_error)
+pub(super) fn owner_proof(
+    root: &RetainedRepositoryRootV1,
+) -> Result<crate::RepositoryExactFilesCheckpointV1<'_>, LocalAuthorityRefusalV1> {
+    root.retain_exact_files_checkpoint_v1(&[BOOT, ANCHOR, OWNER])
+        .map_err(fs_error)
 }

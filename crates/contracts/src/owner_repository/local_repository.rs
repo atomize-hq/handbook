@@ -797,6 +797,10 @@ impl ContractOwnerRepositoryV1 {
         ledger.receipt.disposition = OwnerMutationDispositionV1::Replayed;
         Ok(Some(ledger.receipt))
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the mutation retains its separate local state and authority inputs"
+    )]
     fn commit_local_mutation(
         &self,
         operation: &str,

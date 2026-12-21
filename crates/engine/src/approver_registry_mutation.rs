@@ -3158,13 +3158,10 @@ pub(crate) fn compose_shared_use_journal_graph(
         }
         let mut fingerprint = anchor.use_head_fingerprint;
         let mut sequence = anchor.use_sequence;
-        loop {
-            let Some(index) = successors
-                .get(&(anchor.credential_id_hash.clone(), fingerprint.clone()))
-                .copied()
-            else {
-                break;
-            };
+        while let Some(index) = successors
+            .get(&(anchor.credential_id_hash.clone(), fingerprint.clone()))
+            .copied()
+        {
             if !visited.insert(index) {
                 return Err(recovery_error("shared use journal graph contains a cycle"));
             }

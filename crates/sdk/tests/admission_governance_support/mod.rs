@@ -20,6 +20,10 @@ impl InitialEstablished {
         &self.locator
     }
 }
+#[expect(
+    clippy::result_large_err,
+    reason = "retain the versioned governance refusal by value in the test adapter"
+)]
 pub fn prepare_initial_established(
     sdk: &HandbookSdkV1,
     request: &native::GovernanceRequestInputV1,
@@ -78,6 +82,10 @@ fn native_initial_result(
         other => panic!("unexpected initial established result: {other:?}"),
     }
 }
+#[expect(
+    clippy::result_large_err,
+    reason = "retain the versioned governance refusal by value in the test adapter"
+)]
 pub fn current_initial_established(
     sdk: &HandbookSdkV1,
     project: &native::ProjectBindingV1,
@@ -106,12 +114,20 @@ impl InitialDeferred {
     pub fn locator(&self) -> &native::DeferralRequestLocatorV2 {
         &self.locator
     }
+    #[expect(
+        clippy::result_large_err,
+        reason = "retain the versioned governance refusal by value in the test adapter"
+    )]
     pub fn prospective_deferred_basis(
         &self,
     ) -> Result<native::DeferredGovernanceBasisV2, native::GovernanceRefusalV1> {
         self.locator.prospective_deferred_basis()
     }
 }
+#[expect(
+    clippy::result_large_err,
+    reason = "retain the versioned governance refusal by value in the test adapter"
+)]
 pub fn prepare_initial_deferred(
     sdk: &HandbookSdkV1,
     request: &native::DeferralRequestInputV2,
@@ -179,6 +195,10 @@ impl EstablishedDeferred {
         &self.locator
     }
 }
+#[expect(
+    clippy::result_large_err,
+    reason = "retain the versioned governance refusal by value in the test adapter"
+)]
 pub fn prepare_deferred_establishment(
     sdk: &HandbookSdkV1,
     request: &native::DeferredEstablishmentRequestV3,
@@ -236,6 +256,10 @@ fn native_establishment_result(
     }
 }
 
+#[expect(
+    clippy::result_large_err,
+    reason = "retain the versioned governance refusal by value in the test adapter"
+)]
 pub fn current_scope(
     sdk: &HandbookSdkV1,
     project: &native::ProjectAdmissionBindingV3,
@@ -285,6 +309,10 @@ pub fn current_scope(
 
 // The earlier owner-facing scope assertion shape is reconstructed only for
 // exact comparison in existing tests; current truth still comes from the SDK.
+#[expect(
+    clippy::result_large_err,
+    reason = "retain the versioned governance refusal by value in the test adapter"
+)]
 pub fn current_scoped_assertion(
     sdk: &HandbookSdkV1,
     project: &native::ProjectAdmissionBindingV2,
@@ -323,10 +351,22 @@ pub fn current_scoped_assertion(
 }
 
 #[cfg(feature = "governance-test-support")]
-pub fn initialize_deferred_with_fault(sdk: &HandbookSdkV1, prepared: InitialDeferred, fault: api::GovernanceTestFaultV1) -> native::DeferralExecutionV2 {
-    native_deferral_result(sdk.initialize_project_governance_with_fault_for_testing(prepared.inner, fault))
+pub fn initialize_deferred_with_fault(
+    sdk: &HandbookSdkV1,
+    prepared: InitialDeferred,
+    fault: api::GovernanceTestFaultV1,
+) -> native::DeferralExecutionV2 {
+    native_deferral_result(
+        sdk.initialize_project_governance_with_fault_for_testing(prepared.inner, fault),
+    )
 }
 #[cfg(feature = "governance-test-support")]
-pub fn establish_deferred_with_fault(sdk: &HandbookSdkV1, prepared: EstablishedDeferred, fault: api::GovernanceTestFaultV1) -> native::DeferredEstablishmentExecutionV3 {
-    native_establishment_result(sdk.establish_project_governance_with_fault_for_testing(prepared.inner, fault))
+pub fn establish_deferred_with_fault(
+    sdk: &HandbookSdkV1,
+    prepared: EstablishedDeferred,
+    fault: api::GovernanceTestFaultV1,
+) -> native::DeferredEstablishmentExecutionV3 {
+    native_establishment_result(
+        sdk.establish_project_governance_with_fault_for_testing(prepared.inner, fault),
+    )
 }

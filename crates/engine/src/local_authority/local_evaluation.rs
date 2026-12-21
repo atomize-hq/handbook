@@ -796,8 +796,7 @@ impl NativeLocalEvaluationAuthorityV1 {
         let reach = terms_adoption_reach(&terms);
         validate_declared_reach(&terms, &reach, true)?;
         let guard = OperatingGuard::acquire(repo.as_ref(), &predecessor.predecessor, false)?;
-        let original =
-            local_check::evaluation_predecessor_current(&guard, predecessor, &basis)?;
+        let original = local_check::evaluation_predecessor_current(&guard, predecessor, &basis)?;
         if original.outcome_fingerprint != terms.expected_predecessor_fingerprint {
             return Err(refuse(
                 "predecessor_terms",
@@ -978,6 +977,10 @@ impl NativeLocalEvaluationAuthorityV1 {
             }
         }
     }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Preserve the public verification inputs and authority checks"
+    )]
     pub fn with_verification<T>(
         repo: impl AsRef<Path>,
         authority: &LocalEvaluationAuthorityLocatorV1,
@@ -1008,6 +1011,10 @@ impl NativeLocalEvaluationAuthorityV1 {
             consume,
         )
     }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Preserve the public final-verification inputs and authority checks"
+    )]
     pub fn with_final_verification<T>(
         repo: impl AsRef<Path>,
         authority: &LocalEvaluationAuthorityLocatorV1,

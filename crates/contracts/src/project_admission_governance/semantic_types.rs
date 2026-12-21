@@ -266,11 +266,9 @@ impl InitialEstablishmentRequestV1 {
         ceiling: u64,
         text: impl Into<String>,
     ) -> Result<Self, GovernanceRefusalV1> {
-        translate(
-            &super::GovernanceRequestInputV1::standalone(
-                key, ceiling, text,
-            ),
-        )
+        translate(&super::GovernanceRequestInputV1::standalone(
+            key, ceiling, text,
+        ))
     }
 }
 impl GovernanceEstablishmentRequestV1 {
@@ -283,15 +281,20 @@ impl GovernanceEstablishmentRequestV1 {
     ) -> Result<Self, GovernanceRefusalV1> {
         let project = translate(&project)?;
         let predecessor = translate(&predecessor)?;
-        let request = super::DeferredEstablishmentRequestV3::human_approved(project, predecessor, ceiling, key, text)?;
+        let request = super::DeferredEstablishmentRequestV3::human_approved(
+            project,
+            predecessor,
+            ceiling,
+            key,
+            text,
+        )?;
         translate(&request)
     }
 }
 
 impl InitialDeferralLocatorV1 {
     pub fn canonical_json_bytes(&self) -> Result<Vec<u8>, GovernanceRefusalV1> {
-        let native: super::DeferralRequestLocatorV2 =
-            translate(self)?;
+        let native: super::DeferralRequestLocatorV2 = translate(self)?;
         native.canonical_json_bytes()
     }
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, GovernanceRefusalV1> {
@@ -301,8 +304,7 @@ impl InitialDeferralLocatorV1 {
 }
 impl DeferredGovernanceV1 {
     pub fn native_canonical_bytes(&self) -> Result<Vec<u8>, GovernanceRefusalV1> {
-        let native: super::DeferredGovernanceBasisV2 =
-            translate(self)?;
+        let native: super::DeferredGovernanceBasisV2 = translate(self)?;
         native.canonical_json_bytes()
     }
 }
@@ -313,9 +315,7 @@ impl EstablishedDeferredGovernanceV1 {
     }
 }
 
-impl From<&GovernanceProjectV1>
-    for super::ProjectBindingV2
-{
+impl From<&GovernanceProjectV1> for super::ProjectBindingV2 {
     fn from(project: &GovernanceProjectV1) -> Self {
         Self {
             repository_identity_fingerprint: project.repository_identity_fingerprint.clone(),

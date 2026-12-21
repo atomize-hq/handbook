@@ -255,12 +255,11 @@ pub fn open_governance_database_with_creation_boundary<'a>(
         return Err("retained governance root differs".into());
     }
     let physical = root.governance_physical_root_fingerprint_v1()?;
-    let claim_record = match root.read_regular_bounded(
-        REPOSITORY_INITIALIZATION_CLAIM_PATH_V1, 1024 * 1024,
-    )? {
-        RepositoryReadV1::Found(bytes) => bytes,
-        RepositoryReadV1::Absent => return Err("original governance claim missing".into()),
-    };
+    let claim_record =
+        match root.read_regular_bounded(REPOSITORY_INITIALIZATION_CLAIM_PATH_V1, 1024 * 1024)? {
+            RepositoryReadV1::Found(bytes) => bytes,
+            RepositoryReadV1::Absent => return Err("original governance claim missing".into()),
+        };
     let writer = RetainedDatabaseFs {
         root: root.clone(),
         guard: Some(guard),
@@ -269,7 +268,11 @@ pub fn open_governance_database_with_creation_boundary<'a>(
         physical: physical.clone(),
     };
     let reader = RetainedDatabaseFs {
-        root, guard: None, claim: claim.clone(), claim_record, physical,
+        root,
+        guard: None,
+        claim: claim.clone(),
+        claim_record,
+        physical,
     };
     writer.validate()?;
     writer.root.create_directories(PREFIX)?;

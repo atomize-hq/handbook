@@ -683,7 +683,8 @@ fn latest_evidence_reads_and_verifies_the_scope_original_once() {
     };
     let db = Database::create(io, "count-evidence-reads").unwrap();
     let mut tx = Transaction::new(db.version().unwrap(), "scope-original", b"outcome".to_vec());
-    tx.set_evidence("scope", b"retained evidence".to_vec()).unwrap();
+    tx.set_evidence("scope", b"retained evidence".to_vec())
+        .unwrap();
     let outcome = db.publish(tx).unwrap();
 
     reads.lock().unwrap().clear();
@@ -708,7 +709,9 @@ fn latest_evidence_reads_and_verifies_the_scope_original_once() {
 
     read_probe.lock().unwrap().as_mut().unwrap().fail = true;
     assert_eq!(
-        db.reconcile_evidence("scope", None).unwrap_err().to_string(),
+        db.reconcile_evidence("scope", None)
+            .unwrap_err()
+            .to_string(),
         "injected object read failure"
     );
     assert_eq!(read_probe.lock().unwrap().as_ref().unwrap().attempts, 2);
@@ -820,19 +823,29 @@ fn borrowed_selection_guard_refusal_preserves_original_outcome_and_native_order(
         let mut calls = 0;
         let result = db.publish_guarded(tx.clone(), || {
             calls += 1;
-            let cell:serde_json::Value=serde_json::from_slice(&std::fs::read(dir.path().join("active.json"))?)?;
-            if calls==1 {
-                assert_eq!(cell["state"],"idle");
-                assert_eq!(cell["value"]["version"]["sequence"],predecessor.sequence);
-            }else{
-                assert_eq!(cell["state"],"owned");
-                let owned=cell["value"]["positive"]["owned"].as_array().unwrap();
+            let cell: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(dir.path().join("active.json"))?)?;
+            if calls == 1 {
+                assert_eq!(cell["state"], "idle");
+                assert_eq!(cell["value"]["version"]["sequence"], predecessor.sequence);
+            } else {
+                assert_eq!(cell["state"], "owned");
+                let owned = cell["value"]["positive"]["owned"].as_array().unwrap();
                 assert!(!owned.is_empty());
-                for id in owned {let id=id.as_str().unwrap();assert!(dir.path().join(format!("objects/{}/{}/{}",&id[..2],&id[2..4],id)).is_file());}
+                for id in owned {
+                    let id = id.as_str().unwrap();
+                    assert!(dir
+                        .path()
+                        .join(format!("objects/{}/{}/{}", &id[..2], &id[2..4], id))
+                        .is_file());
+                }
             }
             // Old after-output/displaced/post-selection calls1/2/3 are now2/3/4.
-            assert_eq!(dir.path().join("SELECTED.json").is_file(),calls!=3);
-            assert_eq!(dir.path().join("SELECTED.json.displaced").is_file(),calls==3);
+            assert_eq!(dir.path().join("SELECTED.json").is_file(), calls != 3);
+            assert_eq!(
+                dir.path().join("SELECTED.json.displaced").is_file(),
+                calls == 3
+            );
             if calls == refuse_at {
                 return Err(Box::new(Refusal(calls)));
             }
@@ -851,11 +864,14 @@ fn borrowed_selection_guard_refusal_preserves_original_outcome_and_native_order(
             Database::open_for_recovery(NativeBackend::open(dir.path()).unwrap(), "test-owner")
                 .unwrap();
         db.recover().unwrap();
-        if refuse_at==1 {
-            assert_eq!(db.resolve("guarded").unwrap(),OriginalResolution::Absent);
-            assert_eq!(db.get("effect").unwrap(),None);
-            assert_eq!(db.version().unwrap(),predecessor);
-            assert_eq!(db.publish(tx).unwrap().disposition,OriginalDisposition::Selected);
+        if refuse_at == 1 {
+            assert_eq!(db.resolve("guarded").unwrap(), OriginalResolution::Absent);
+            assert_eq!(db.get("effect").unwrap(), None);
+            assert_eq!(db.version().unwrap(), predecessor);
+            assert_eq!(
+                db.publish(tx).unwrap().disposition,
+                OriginalDisposition::Selected
+            );
             continue;
         }
         let OriginalResolution::Resolved(original) = db.resolve("guarded").unwrap() else {
@@ -891,8 +907,10 @@ fn borrowed_selection_guard_refusal_preserves_original_outcome_and_native_order(
                 .unwrap(),
             original
         );
-        let idle:serde_json::Value=serde_json::from_slice(&std::fs::read(dir.path().join("active.json")).unwrap()).unwrap();
-        assert_eq!(idle["state"],"idle");
+        let idle: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("active.json")).unwrap())
+                .unwrap();
+        assert_eq!(idle["state"], "idle");
         put(&db, "fresh-after-guard", "successor", b"continued");
         assert_eq!(db.get("successor").unwrap(), Some(b"continued".to_vec()));
     }
@@ -983,122 +1001,281 @@ fn t03_d02_create_prefix_child() {
     db.publish(tx).unwrap();
 }
 
-#[cfg(feature="test-support")]
+#[cfg(feature = "test-support")]
 #[test]
 fn retained_opaque_evidence_precedes_outputs_and_survives_unrelated_publication() {
-    let dir=tempfile::tempdir().unwrap();let db=create(dir.path());
-    put(&db,"seed-evidence","user",b"predecessor");
-    let predecessor=db.version().unwrap();
-    let payload=b"EXACT borrowed domain checkpoint bytes\nterminal.json";
-    let mut tx=Transaction::new(predecessor.clone(),"attempt-owned",b"exact-outcome".to_vec());
-    tx.put("user",b"candidate effect".to_vec()).unwrap();tx.set_evidence("stable-scope",payload.to_vec()).unwrap();
-    let mut owned_proof=None;
-    let result=db.publish_with_boundary(tx.clone(),|at|{
-        if at==PublicationBoundary::Owned {
-            let cell:serde_json::Value=serde_json::from_slice(&std::fs::read(dir.path().join("active.json"))?)?;
-            assert_eq!(cell["state"],"owned");
-            let positive=&cell["value"]["positive"];
-            let proof:RetainedEvidence=serde_json::from_value(positive["original"]["evidence"].clone())?;
-            assert_eq!(proof.payload,payload);assert_eq!(proof.scope,"stable-scope");
-            assert_eq!(proof.binding.expected,predecessor);assert_eq!(proof.binding.predecessor,predecessor);
-            assert_eq!(proof.binding.key,"attempt-owned");
-            assert_eq!(proof.binding.candidate.sequence,predecessor.sequence+1);
-            assert_eq!(proof.binding.candidate.token,positive["candidate"]["token"].as_str().unwrap());
-            for id in positive["owned"].as_array().unwrap(){let id=id.as_str().unwrap();assert!(!dir.path().join(format!("objects/{}/{}/{}",&id[..2],&id[2..4],id)).exists());}
-            let negative:RetainedEvidence=serde_json::from_value(cell["value"]["negative"]["original"]["evidence"].clone())?;
-            assert_eq!(negative.payload,proof.payload);assert_eq!(negative.binding.candidate,proof.binding.candidate);
-            assert_ne!(negative.binding.resolving,proof.binding.resolving);
-            owned_proof=Some(proof);
+    let dir = tempfile::tempdir().unwrap();
+    let db = create(dir.path());
+    put(&db, "seed-evidence", "user", b"predecessor");
+    let predecessor = db.version().unwrap();
+    let payload = b"EXACT borrowed domain checkpoint bytes\nterminal.json";
+    let mut tx = Transaction::new(
+        predecessor.clone(),
+        "attempt-owned",
+        b"exact-outcome".to_vec(),
+    );
+    tx.put("user", b"candidate effect".to_vec()).unwrap();
+    tx.set_evidence("stable-scope", payload.to_vec()).unwrap();
+    let mut owned_proof = None;
+    let result = db.publish_with_boundary(tx.clone(), |at| {
+        if at == PublicationBoundary::Owned {
+            let cell: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(dir.path().join("active.json"))?)?;
+            assert_eq!(cell["state"], "owned");
+            let positive = &cell["value"]["positive"];
+            let proof: RetainedEvidence =
+                serde_json::from_value(positive["original"]["evidence"].clone())?;
+            assert_eq!(proof.payload, payload);
+            assert_eq!(proof.scope, "stable-scope");
+            assert_eq!(proof.binding.expected, predecessor);
+            assert_eq!(proof.binding.predecessor, predecessor);
+            assert_eq!(proof.binding.key, "attempt-owned");
+            assert_eq!(proof.binding.candidate.sequence, predecessor.sequence + 1);
+            assert_eq!(
+                proof.binding.candidate.token,
+                positive["candidate"]["token"].as_str().unwrap()
+            );
+            for id in positive["owned"].as_array().unwrap() {
+                let id = id.as_str().unwrap();
+                assert!(!dir
+                    .path()
+                    .join(format!("objects/{}/{}/{}", &id[..2], &id[2..4], id))
+                    .exists());
+            }
+            let negative: RetainedEvidence =
+                serde_json::from_value(cell["value"]["negative"]["original"]["evidence"].clone())?;
+            assert_eq!(negative.payload, proof.payload);
+            assert_eq!(negative.binding.candidate, proof.binding.candidate);
+            assert_ne!(negative.binding.resolving, proof.binding.resolving);
+            owned_proof = Some(proof);
             return Err("valid owned-before-outputs interruption".into());
-        }Ok(())
+        }
+        Ok(())
     });
-    assert!(result.is_err());db.recover().unwrap();
-    let negative=db.reconcile_evidence("stable-scope",None).unwrap();
-    let original=negative.original.unwrap();
-    assert_eq!(original.outcome,OriginalOutcome{disposition:OriginalDisposition::NotSelected,sequence:predecessor.sequence,value:Vec::new()});
-    let mut prior=owned_proof.unwrap();prior.binding.resolving=original.evidence.binding.resolving.clone();
-    assert_eq!(original.evidence,prior);
-    assert_eq!(db.get("user").unwrap(),Some(b"predecessor".to_vec()));
-    assert_eq!(db.publish(tx).unwrap(),original.outcome);
+    assert!(result.is_err());
+    db.recover().unwrap();
+    let negative = db.reconcile_evidence("stable-scope", None).unwrap();
+    let original = negative.original.unwrap();
+    assert_eq!(
+        original.outcome,
+        OriginalOutcome {
+            disposition: OriginalDisposition::NotSelected,
+            sequence: predecessor.sequence,
+            value: Vec::new()
+        }
+    );
+    let mut prior = owned_proof.unwrap();
+    prior.binding.resolving = original.evidence.binding.resolving.clone();
+    assert_eq!(original.evidence, prior);
+    assert_eq!(db.get("user").unwrap(), Some(b"predecessor".to_vec()));
+    assert_eq!(db.publish(tx).unwrap(), original.outcome);
     // Unrelated publication invalidates seq-1 discovery, while exact scope/key
     // lookup still reaches this retained original without a history walk.
-    put(&db,"unrelated","other",b"value");
-    let mut next=Transaction::new(db.version().unwrap(),"scope-successor",b"new-outcome".to_vec());
-    next.put("user",b"new valid effect".to_vec()).unwrap();next.set_evidence("stable-scope",b"later checkpoint".to_vec()).unwrap();
-    let selected=db.publish(next).unwrap();assert_eq!(selected.disposition,OriginalDisposition::Selected);
-    let newest=db.reconcile_evidence("stable-scope",None).unwrap().original.unwrap();
-    assert_eq!(newest.evidence.previous.as_ref(),Some(&original.reference));
-    while !db.maintain(MaintenanceBudget::default()).unwrap().complete{}
-    drop(db);let db=Database::open(NativeBackend::open(dir.path()).unwrap(),"test-owner").unwrap();
-    let older=db.reconcile_evidence("stable-scope",Some("attempt-owned")).unwrap().original.unwrap();
-    assert_eq!(older.reference,original.reference);assert_eq!(older.evidence,original.evidence);assert_eq!(older.outcome,original.outcome);
-    assert_eq!(db.reconcile_evidence("stable-scope",None).unwrap().original.unwrap().reference,newest.reference);
+    put(&db, "unrelated", "other", b"value");
+    let mut next = Transaction::new(
+        db.version().unwrap(),
+        "scope-successor",
+        b"new-outcome".to_vec(),
+    );
+    next.put("user", b"new valid effect".to_vec()).unwrap();
+    next.set_evidence("stable-scope", b"later checkpoint".to_vec())
+        .unwrap();
+    let selected = db.publish(next).unwrap();
+    assert_eq!(selected.disposition, OriginalDisposition::Selected);
+    let newest = db
+        .reconcile_evidence("stable-scope", None)
+        .unwrap()
+        .original
+        .unwrap();
+    assert_eq!(newest.evidence.previous.as_ref(), Some(&original.reference));
+    while !db.maintain(MaintenanceBudget::default()).unwrap().complete {}
+    drop(db);
+    let db = Database::open(NativeBackend::open(dir.path()).unwrap(), "test-owner").unwrap();
+    let older = db
+        .reconcile_evidence("stable-scope", Some("attempt-owned"))
+        .unwrap()
+        .original
+        .unwrap();
+    assert_eq!(older.reference, original.reference);
+    assert_eq!(older.evidence, original.evidence);
+    assert_eq!(older.outcome, original.outcome);
+    assert_eq!(
+        db.reconcile_evidence("stable-scope", None)
+            .unwrap()
+            .original
+            .unwrap()
+            .reference,
+        newest.reference
+    );
 }
-#[cfg(feature="test-support")]
+#[cfg(feature = "test-support")]
 #[test]
 fn initialized_controls_real_create_deaths_preserve_old_pin_and_continue() {
-    struct Child(std::process::Child);impl Drop for Child{fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
-    for role in ["owned","idle","selector","event","cursor","reader","negative"] {
-        let dir=tempfile::tempdir().unwrap();let db=create(dir.path());put(&db,"control-seed","seed",b"old pinned bytes");
-        let old=db.snapshot().unwrap();let ready=dir.path().join("control-ready");
-        let mut child=Child(std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact","initialized_control_create_child","--nocapture"]).env("T03_CONTROL_CHILD",dir.path()).env("T03_CONTROL_ROLE",role).env("T03_CONTROL_READY",&ready).spawn().unwrap());
-        let start=std::time::Instant::now();while !ready.exists(){assert!(child.0.try_wait().unwrap().is_none(),"child exited for {role}");assert!(start.elapsed()<std::time::Duration::from_secs(10),"unreached create {role}");std::thread::sleep(std::time::Duration::from_millis(5));}
-        let relative=std::fs::read_to_string(&ready).unwrap();assert_eq!(std::fs::metadata(dir.path().join(&relative)).unwrap().len(),0);
+    struct Child(std::process::Child);
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    for role in [
+        "owned", "idle", "selector", "event", "cursor", "reader", "negative",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = create(dir.path());
+        put(&db, "control-seed", "seed", b"old pinned bytes");
+        let old = db.snapshot().unwrap();
+        let ready = dir.path().join("control-ready");
+        let mut child = Child(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "initialized_control_create_child", "--nocapture"])
+                .env("T03_CONTROL_CHILD", dir.path())
+                .env("T03_CONTROL_ROLE", role)
+                .env("T03_CONTROL_READY", &ready)
+                .spawn()
+                .unwrap(),
+        );
+        let start = std::time::Instant::now();
+        while !ready.exists() {
+            assert!(
+                child.0.try_wait().unwrap().is_none(),
+                "child exited for {role}"
+            );
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "unreached create {role}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let relative = std::fs::read_to_string(&ready).unwrap();
+        assert_eq!(
+            std::fs::metadata(dir.path().join(&relative)).unwrap().len(),
+            0
+        );
         println!("actual initialized {role} exclusive-create-before-write {relative}");
-        child.0.kill().unwrap();assert!(!child.0.wait().unwrap().success());
-        let reopened=Database::open_for_recovery(NativeBackend::open(dir.path()).unwrap(),"test-owner").unwrap();reopened.recover().unwrap();
-        assert_eq!(old.get("seed").unwrap(),Some(b"old pinned bytes".to_vec()));
-        let original=reopened.resolve("control-attempt").unwrap();
-        if role=="owned"{assert_eq!(original,OriginalResolution::Absent);}
-        else {let OriginalResolution::Resolved(outcome)=original else{panic!("original lost {role}")};assert_eq!(outcome.disposition,if ["selector","negative"].contains(&role){OriginalDisposition::NotSelected}else{OriginalDisposition::Selected});}
-        put(&reopened,"after-control-death","seed",b"continued");
-        assert!(reopened.maintain(MaintenanceBudget::default()).unwrap().blocked_by_reader);
-        assert_eq!(old.get("seed").unwrap(),Some(b"old pinned bytes".to_vec()));drop(old);
-        if role=="reader" {
+        child.0.kill().unwrap();
+        assert!(!child.0.wait().unwrap().success());
+        let reopened =
+            Database::open_for_recovery(NativeBackend::open(dir.path()).unwrap(), "test-owner")
+                .unwrap();
+        reopened.recover().unwrap();
+        assert_eq!(old.get("seed").unwrap(), Some(b"old pinned bytes".to_vec()));
+        let original = reopened.resolve("control-attempt").unwrap();
+        if role == "owned" {
+            assert_eq!(original, OriginalResolution::Absent);
+        } else {
+            let OriginalResolution::Resolved(outcome) = original else {
+                panic!("original lost {role}")
+            };
+            assert_eq!(
+                outcome.disposition,
+                if ["selector", "negative"].contains(&role) {
+                    OriginalDisposition::NotSelected
+                } else {
+                    OriginalDisposition::Selected
+                }
+            );
+        }
+        put(&reopened, "after-control-death", "seed", b"continued");
+        assert!(
+            reopened
+                .maintain(MaintenanceBudget::default())
+                .unwrap()
+                .blocked_by_reader
+        );
+        assert_eq!(old.get("seed").unwrap(), Some(b"old pinned bytes".to_vec()));
+        drop(old);
+        if role == "reader" {
             // Actual child death left a partial reserved pin staging file. All
             // fixed native slots must be reusable without adopting that file.
-            let pins:Vec<_>=(0..MAX_READERS).map(|_|reopened.snapshot().unwrap()).collect();
-            for pin in &pins{assert_eq!(pin.get("seed").unwrap(),Some(b"continued".to_vec()));}
-            assert!(reopened.snapshot().is_err());drop(pins);
+            let pins: Vec<_> = (0..MAX_READERS)
+                .map(|_| reopened.snapshot().unwrap())
+                .collect();
+            for pin in &pins {
+                assert_eq!(pin.get("seed").unwrap(), Some(b"continued".to_vec()));
+            }
+            assert!(reopened.snapshot().is_err());
+            drop(pins);
         }
-        while !reopened.maintain(MaintenanceBudget::default()).unwrap().complete{}
-        drop(reopened);drop(db);
-        let final_db=Database::open(NativeBackend::open(dir.path()).unwrap(),"test-owner").unwrap();assert_eq!(final_db.get("seed").unwrap(),Some(b"continued".to_vec()));
+        while !reopened
+            .maintain(MaintenanceBudget::default())
+            .unwrap()
+            .complete
+        {}
+        drop(reopened);
+        drop(db);
+        let final_db =
+            Database::open(NativeBackend::open(dir.path()).unwrap(), "test-owner").unwrap();
+        assert_eq!(final_db.get("seed").unwrap(), Some(b"continued".to_vec()));
     }
 }
-#[cfg(feature="test-support")]
+#[cfg(feature = "test-support")]
 #[test]
-fn initialized_control_create_child(){
-    let Some(path)=std::env::var_os("T03_CONTROL_CHILD")else{return};
-    let role=std::env::var("T03_CONTROL_ROLE").unwrap();let ready=std::env::var_os("T03_CONTROL_READY").unwrap();
-    let seen=std::sync::atomic::AtomicUsize::new(0);let recovering=Arc::new(std::sync::atomic::AtomicBool::new(false));let recover_flag=recovering.clone();let mode=role.clone();
-    let backend=NativeBackend::open(&path).unwrap().with_create_observer(move|relative|{
-        let matching=match mode.as_str(){
-            "owned"|"idle"=>relative=="active.json.prepared.writing",
-            "selector"=>relative=="SELECTED.json.prepared.writing",
-            "event"=>relative.starts_with("retirements/")&&relative.ends_with(".writing"),
-            "cursor"=>relative=="maintenance.json.prepared.writing",
-            "reader"=>relative.starts_with("readers/")&&relative.ends_with(".json.prepared.writing"),
-            "negative"=>recover_flag.load(std::sync::atomic::Ordering::SeqCst)&&relative.starts_with("objects/")&&relative.ends_with(".writing"),
-            _=>false,
-        };
-        if matching {
-            let n=seen.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
-            if mode!="idle"||n==1 {
-                std::fs::write(&ready,relative)?;
-                loop{std::thread::sleep(std::time::Duration::from_millis(50));}
+fn initialized_control_create_child() {
+    let Some(path) = std::env::var_os("T03_CONTROL_CHILD") else {
+        return;
+    };
+    let role = std::env::var("T03_CONTROL_ROLE").unwrap();
+    let ready = std::env::var_os("T03_CONTROL_READY").unwrap();
+    let seen = std::sync::atomic::AtomicUsize::new(0);
+    let recovering = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let recover_flag = recovering.clone();
+    let mode = role.clone();
+    let backend = NativeBackend::open(&path)
+        .unwrap()
+        .with_create_observer(move |relative| {
+            let matching = match mode.as_str() {
+                "owned" | "idle" => relative == "active.json.prepared.writing",
+                "selector" => relative == "SELECTED.json.prepared.writing",
+                "event" => relative.starts_with("retirements/") && relative.ends_with(".writing"),
+                "cursor" => relative == "maintenance.json.prepared.writing",
+                "reader" => {
+                    relative.starts_with("readers/") && relative.ends_with(".json.prepared.writing")
+                }
+                "negative" => {
+                    recover_flag.load(std::sync::atomic::Ordering::SeqCst)
+                        && relative.starts_with("objects/")
+                        && relative.ends_with(".writing")
+                }
+                _ => false,
+            };
+            if matching {
+                let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if mode != "idle" || n == 1 {
+                    std::fs::write(&ready, relative)?;
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                }
             }
-        }Ok(())
-    });
-    let db=Database::open(backend,"test-owner").unwrap();
-    let mut tx=Transaction::new(db.version().unwrap(),"control-attempt",b"outcome".to_vec());tx.put("seed",b"new selected bytes".to_vec()).unwrap();
-    if role=="negative" {
-        assert!(db.publish_with_boundary(tx,|at|if at==PublicationBoundary::Owned{Err("valid interruption".into())}else{Ok(())}).is_err());
-        recovering.store(true,std::sync::atomic::Ordering::SeqCst);db.recover().unwrap();
-    }else{
+            Ok(())
+        });
+    let db = Database::open(backend, "test-owner").unwrap();
+    let mut tx = Transaction::new(
+        db.version().unwrap(),
+        "control-attempt",
+        b"outcome".to_vec(),
+    );
+    tx.put("seed", b"new selected bytes".to_vec()).unwrap();
+    if role == "negative" {
+        assert!(db
+            .publish_with_boundary(tx, |at| if at == PublicationBoundary::Owned {
+                Err("valid interruption".into())
+            } else {
+                Ok(())
+            })
+            .is_err());
+        recovering.store(true, std::sync::atomic::Ordering::SeqCst);
+        db.recover().unwrap();
+    } else {
         db.publish(tx).unwrap();
-        if role=="cursor"{db.maintain(MaintenanceBudget::default()).unwrap();}
-        if role=="reader"{let _pin=db.snapshot().unwrap();panic!("observer not reached");}
+        if role == "cursor" {
+            db.maintain(MaintenanceBudget::default()).unwrap();
+        }
+        if role == "reader" {
+            let _pin = db.snapshot().unwrap();
+            panic!("observer not reached");
+        }
     }
 }
 

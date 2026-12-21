@@ -319,6 +319,10 @@ impl WorkKindReceiptV1 {
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Public callers use the existing unboxed kind payloads"
+)]
 pub enum WorkCurrentKindV1 {
     Absent,
     Pending { original_request: WorkKindLocatorV1 },

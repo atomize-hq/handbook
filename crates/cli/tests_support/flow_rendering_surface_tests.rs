@@ -11,7 +11,9 @@ use handbook_engine::{setup_starter_template_bytes, CanonicalArtifactKind};
 #[cfg(unix)]
 use handbook_flow::{resolve, BudgetPolicy, ResolveRequest};
 #[cfg(unix)]
-use handbook_sdk::flow_api::GeneratePacketRequest;
+use handbook_sdk::flow_api::{
+    project_flow_result_for_rendering, GeneratePacketRequest, InspectPacketRequest,
+};
 #[cfg(unix)]
 use handbook_sdk::HandbookSdkV1;
 
@@ -282,6 +284,27 @@ fn write_valid_project_context(root: &std::path::Path) {
 
 #[cfg(unix)]
 #[test]
+fn ordinary_sdk_and_test_projection_agree_on_a_real_flow_result() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    hcm_2_2_committed_charter::promote_committed_charter(
+        root,
+        HCM_2_2_SELECTED_CHARTER_YAML.as_bytes(),
+        "render-projection-equivalence",
+    );
+    write_valid_project_context(root);
+
+    let flow = resolve(root, ResolveRequest::default()).expect("resolve");
+    let projected = project_flow_result_for_rendering(flow);
+    let ordinary = HandbookSdkV1::open(root)
+        .generate_packet(GeneratePacketRequest::new("planning.packet"))
+        .expect("generate packet")
+        .into_resolution();
+    assert_eq!(projected, ordinary);
+}
+
+#[cfg(unix)]
+#[test]
 fn render_markdown_keeps_trust_header_first_for_ready_result() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
@@ -368,7 +391,10 @@ fn render_markdown_keeps_optional_project_context_in_order_when_present() {
         VALID_ENVIRONMENT_CONTEXT_YAML.as_bytes(),
     );
 
-    let result = resolve(root, ResolveRequest::default()).expect("resolve");
+    let result = HandbookSdkV1::open(root)
+        .generate_packet(GeneratePacketRequest::new("planning.packet"))
+        .expect("generate packet")
+        .into_resolution();
     let model = build_output_model(&result).expect("model");
 
     let rendered = render_markdown(&model);
@@ -413,7 +439,10 @@ fn render_markdown_omits_optional_feature_spec_starter_template_from_ready_packe
     );
     write_valid_project_context(root);
 
-    let result = resolve(root, ResolveRequest::default()).expect("resolve");
+    let result = HandbookSdkV1::open(root)
+        .generate_packet(GeneratePacketRequest::new("planning.packet"))
+        .expect("generate packet")
+        .into_resolution();
     let model = build_output_model(&result).expect("model");
     let rendered = render_markdown(&model);
 
@@ -479,7 +508,10 @@ fn render_json_is_deterministic_for_identical_models() {
     );
     write_valid_project_context(root);
 
-    let result = resolve(root, ResolveRequest::default()).expect("resolve");
+    let result = HandbookSdkV1::open(root)
+        .generate_packet(GeneratePacketRequest::new("planning.packet"))
+        .expect("generate packet")
+        .into_resolution();
     let model = build_output_model(&result).expect("model");
 
     let first = render_json(&model);
@@ -516,14 +548,10 @@ fn render_json_redacts_packet_body_for_refused_live_execution_requests() {
     );
     write_valid_project_context(root);
 
-    let result = resolve(
-        root,
-        ResolveRequest {
-            packet_id: "execution.live.packet",
-            ..Default::default()
-        },
-    )
-    .expect("resolve");
+    let result = HandbookSdkV1::open(root)
+        .generate_packet(GeneratePacketRequest::new("execution.live.packet"))
+        .expect("generate packet")
+        .into_resolution();
     let model = build_output_model(&result).expect("model");
 
     let rendered = render_json(&model);
@@ -558,7 +586,10 @@ fn render_json_does_not_mislabel_optional_read_error_as_omission() {
     std::fs::create_dir_all(root.join(".handbook/project_context/PROJECT_CONTEXT.md"))
         .expect("project_context dir");
 
-    let result = resolve(root, ResolveRequest::default()).expect("resolve");
+    let result = HandbookSdkV1::open(root)
+        .generate_packet(GeneratePacketRequest::new("planning.packet"))
+        .expect("generate packet")
+        .into_resolution();
     let model = build_output_model(&result).expect("model");
 
     let rendered = render_json(&model);
@@ -592,7 +623,10 @@ fn render_inspect_is_deterministic_and_includes_json_fallback() {
     );
     write_valid_project_context(root);
 
-    let result = resolve(root, ResolveRequest::default()).expect("resolve");
+    let result = HandbookSdkV1::open(root)
+        .inspect_packet(InspectPacketRequest::new("planning.packet"))
+        .expect("inspect packet")
+        .into_resolution();
     let model = build_output_model(&result).expect("model");
 
     let first = render_inspect(&model);
@@ -642,11 +676,10 @@ fn render_markdown_includes_execution_demo_fixture_context_and_ready_next_action
         b"demo feature",
     );
 
-    let request = ResolveRequest {
-        packet_id: "execution.demo.packet",
-        ..Default::default()
-    };
-    let result = resolve(&root, request).expect("resolve");
+    let result = HandbookSdkV1::open(&root)
+        .generate_packet(GeneratePacketRequest::new("execution.demo.packet"))
+        .expect("generate packet")
+        .into_resolution();
     let model = build_output_model(&result).expect("model");
 
     let rendered = render_markdown(&model);
@@ -699,11 +732,10 @@ fn render_json_preserves_execution_demo_fixture_lineage_order() {
         b"demo feature",
     );
 
-    let request = ResolveRequest {
-        packet_id: "execution.demo.packet",
-        ..Default::default()
-    };
-    let result = resolve(&root, request).expect("resolve");
+    let result = HandbookSdkV1::open(&root)
+        .generate_packet(GeneratePacketRequest::new("execution.demo.packet"))
+        .expect("generate packet")
+        .into_resolution();
     let model = build_output_model(&result).expect("model");
 
     let rendered = render_json(&model);
@@ -755,6 +787,7 @@ fn render_markdown_marks_budget_summarized_sections_without_leaking_body() {
         },
     )
     .expect("resolve");
+    let result = project_flow_result_for_rendering(result);
     let model = build_output_model(&result).expect("model");
 
     let rendered = render_markdown(&model);
@@ -805,6 +838,7 @@ fn render_markdown_omits_budget_excluded_optional_sections() {
         },
     )
     .expect("resolve");
+    let result = project_flow_result_for_rendering(result);
     let model = build_output_model(&result).expect("model");
 
     let rendered = render_markdown(&model);

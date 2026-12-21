@@ -561,6 +561,10 @@ fn governance_error(stage: LocalSetupStageV1, error: GovernanceRefusalV1) -> Loc
     }
 }
 
+#[expect(
+    clippy::result_large_err,
+    reason = "retain the versioned setup and governance refusals by value"
+)]
 fn prospective_governance_relation_fingerprint(
     locator: &InitialDeferralLocatorV1,
 ) -> Result<String, LocalSetupRefusalV1> {

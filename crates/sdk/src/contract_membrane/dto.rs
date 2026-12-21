@@ -1020,6 +1020,10 @@ impl<T> OmittedOption<T> {
     }
 }
 
+#[expect(
+    clippy::derivable_impls,
+    reason = "retain Default for any T without requiring T: Default"
+)]
 impl<T> Default for OmittedOption<T> {
     fn default() -> Self {
         Self::Missing
@@ -1049,6 +1053,10 @@ impl<T> RequiredOption<T> {
     }
 }
 
+#[expect(
+    clippy::derivable_impls,
+    reason = "retain Default for any T without requiring T: Default"
+)]
 impl<T> Default for RequiredOption<T> {
     fn default() -> Self {
         Self::Missing
@@ -1168,6 +1176,30 @@ mod tests {
     const SENTINEL: &str = "raw-key-sentinel-do-not-echo";
     const ZERO_FINGERPRINT: &str =
         "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+    #[test]
+    fn option_defaults_and_deserialization_do_not_require_inner_default() {
+        #[derive(Deserialize)]
+        struct NoDefault(u8);
+
+        #[derive(Deserialize)]
+        struct Fixture {
+            #[serde(default)]
+            required: RequiredOption<NoDefault>,
+            #[serde(default)]
+            omitted: OmittedOption<NoDefault>,
+        }
+
+        let missing: Fixture = serde_json::from_str("{}").unwrap();
+        assert!(matches!(missing.required, RequiredOption::Missing));
+        assert!(matches!(missing.omitted, OmittedOption::Missing));
+        let present: Fixture = serde_json::from_str(r#"{"required":null,"omitted":7}"#).unwrap();
+        assert!(matches!(present.required, RequiredOption::Present(None)));
+        assert!(matches!(
+            present.omitted,
+            OmittedOption::Present(NoDefault(7))
+        ));
+    }
 
     #[test]
     fn display_fields_accept_omission_but_reject_explicit_null() {

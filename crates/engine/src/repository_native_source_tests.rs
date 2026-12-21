@@ -17,18 +17,25 @@ struct SourceReopenHookGuard {
 
 impl Drop for SourceReopenHookGuard {
     fn drop(&mut self) {
-        SOURCE_REOPEN_HOOK_V1.with(|slot| { slot.replace(self.previous.take()); });
+        SOURCE_REOPEN_HOOK_V1.with(|slot| {
+            slot.replace(self.previous.take());
+        });
     }
 }
 
 fn install_source_reopen_hook_v1(hook: impl FnOnce() + 'static) -> SourceReopenHookGuard {
     let previous = SOURCE_REOPEN_HOOK_V1.with(|slot| slot.replace(Some(Box::new(hook))));
-    SourceReopenHookGuard { previous, _not_send: PhantomData }
+    SourceReopenHookGuard {
+        previous,
+        _not_send: PhantomData,
+    }
 }
 
 pub(super) fn before_source_named_reopen_v1() {
     let hook = SOURCE_REOPEN_HOOK_V1.with(|slot| slot.borrow_mut().take());
-    if let Some(hook) = hook { hook(); }
+    if let Some(hook) = hook {
+        hook();
+    }
 }
 
 struct WatchedSourceChild(std::process::Child);
@@ -40,15 +47,25 @@ impl Drop for WatchedSourceChild {
 }
 
 fn synthetic_source_admission_v1(bytes: &[u8]) -> RepositoryNativeManifestAdmissionV1 {
-    RepositoryNativeManifestAdmissionV1 { members: vec![RepositoryNativeManifestMemberV1 {
-        path: format!(".handbook/state/dock/local-evaluation-v1/packages/{}/bin/validator", "0".repeat(64)),
-        length: bytes.len() as u64,
-        sha256: Sha256::digest(bytes).into(),
-    }] }
+    RepositoryNativeManifestAdmissionV1 {
+        members: vec![RepositoryNativeManifestMemberV1 {
+            path: format!(
+                ".handbook/state/dock/local-evaluation-v1/packages/{}/bin/validator",
+                "0".repeat(64)
+            ),
+            length: bytes.len() as u64,
+            sha256: Sha256::digest(bytes).into(),
+        }],
+    }
 }
 
 fn make_source_fifo_v1(path: &Path) {
-    rustix::fs::mkfifoat(rustix::fs::CWD, path, rustix::fs::Mode::from_bits_truncate(0o600)).unwrap();
+    rustix::fs::mkfifoat(
+        rustix::fs::CWD,
+        path,
+        rustix::fs::Mode::from_bits_truncate(0o600),
+    )
+    .unwrap();
 }
 
 fn run_source_fifo_child_v1(case: &str, bundle: &Path) {
@@ -58,13 +75,17 @@ fn run_source_fifo_child_v1(case: &str, bundle: &Path) {
     if case == "initial" {
         make_source_fifo_v1(&path);
         let root = open_production_source_root_v1(bundle).unwrap();
-        assert!(matches!(root.read_production_source_member_v1(&admission, "bin/validator"),
-            Err(RepositoryNativeSourceFailureV1::Unsafe)));
+        assert!(matches!(
+            root.read_production_source_member_v1(&admission, "bin/validator"),
+            Err(RepositoryNativeSourceFailureV1::Unsafe)
+        ));
     } else {
         assert_eq!(case, "reopen");
         fs::write(&path, bytes).unwrap();
         let root = open_production_source_root_v1(bundle).unwrap();
-        let (_, file) = root.read_production_source_member_v1(&admission, "bin/validator").unwrap();
+        let (_, file) = root
+            .read_production_source_member_v1(&admission, "bin/validator")
+            .unwrap();
         let fired = Rc::new(Cell::new(false));
         let fired_in_hook = Rc::clone(&fired);
         let _hook = install_source_reopen_hook_v1(move || {
@@ -72,8 +93,10 @@ fn run_source_fifo_child_v1(case: &str, bundle: &Path) {
             make_source_fifo_v1(&path);
             fired_in_hook.set(true);
         });
-        assert!(matches!(file.validate_production_source_file_v1(),
-            Err(RepositoryNativeSourceFailureV1::Unsafe)));
+        assert!(matches!(
+            file.validate_production_source_file_v1(),
+            Err(RepositoryNativeSourceFailureV1::Unsafe)
+        ));
         assert!(fired.get(), "the named-reopen race was actually exercised");
     }
 }
@@ -89,7 +112,10 @@ fn source_fifo_initial_and_reopen_are_nonblocking() {
     for case in ["initial", "reopen"] {
         // Parent owns the fixture and cleans it after the child has exited or
         // has been killed and reaped by the watchdog.
-        let fixture = tempfile::Builder::new().prefix("task19-source-fifo-").tempdir().unwrap();
+        let fixture = tempfile::Builder::new()
+            .prefix("task19-source-fifo-")
+            .tempdir()
+            .unwrap();
         let bundle = fixture.path().join("bundle");
         fs::create_dir_all(bundle.join("bin")).unwrap();
         let child = std::process::Command::new(std::env::current_exe().unwrap())

@@ -67,7 +67,7 @@ fn lock_generation(file: &File) -> Result<String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        return Ok(format!(
+        Ok(format!(
             "{}:{}:{}:{}:{}:{}",
             identity(file)?,
             metadata.len(),
@@ -75,7 +75,7 @@ fn lock_generation(file: &File) -> Result<String> {
             metadata.ctime_nsec(),
             metadata.mtime(),
             metadata.mtime_nsec()
-        ));
+        ))
     }
     #[cfg(windows)]
     {
@@ -93,13 +93,16 @@ struct Root {
     file: File,
     identity: String,
 }
+#[cfg(feature = "test-support")]
+type CreateObserver = Arc<dyn Fn(&str) -> Result<()> + Send + Sync>;
+
 /// Default native backend. The Engine can supply its stronger retained-root
 /// capability through Backend without passing an ambient repository path.
 #[derive(Clone)]
 pub struct NativeBackend {
     root: Arc<Root>,
     #[cfg(feature = "test-support")]
-    after_create: Option<Arc<dyn Fn(&str) -> Result<()> + Send + Sync>>,
+    after_create: Option<CreateObserver>,
 }
 pub struct NativeGuard {
     file: File,

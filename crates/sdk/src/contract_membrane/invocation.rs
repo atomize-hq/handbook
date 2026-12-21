@@ -2844,7 +2844,7 @@ impl WorkObjectPathHealthResultV1 {
             s == "none"
                 || (s.len() >= 2
                     && s.len() <= 512
-                    && s.len() % 2 == 0
+                    && s.len().is_multiple_of(2)
                     && s.as_bytes().chunks(2).all(|c| {
                         c.iter()
                             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))

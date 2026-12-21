@@ -120,7 +120,9 @@ fn change_scope(
 }
 
 fn govern(sdk: &HandbookSdkV1, initial: &LocalInitialSetupLocatorV1) {
-    let CurrentProjectGovernanceV1::Deferred { basis: deferred, .. } = sdk
+    let CurrentProjectGovernanceV1::Deferred {
+        basis: deferred, ..
+    } = sdk
         .resolve_current_project_governance(
             &GovernanceProjectSelectionV1::InitiallyDeferred(initial.deferral.project.clone()),
             ADMISSION_GOVERNANCE_SCOPE_V1,
@@ -146,7 +148,10 @@ fn govern(sdk: &HandbookSdkV1, initial: &LocalInitialSetupLocatorV1) {
             sdk.prepare_project_governance_establishment(&request)
                 .unwrap()
         ),
-        ProjectGovernanceExecutionV1::Committed { outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_), .. }
+        ProjectGovernanceExecutionV1::Committed {
+            outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_),
+            ..
+        }
     ));
 }
 

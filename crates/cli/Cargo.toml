@@ -15,6 +15,7 @@ serde_yaml_bw = "2.5.4"
 handbook-sdk = { path = "../sdk" }
 
 [dev-dependencies]
+handbook-sdk = { path = "../sdk", features = ["flow-rendering-test-support"] }
 handbook-contracts = { path = "../contracts", version = "0.1.0" }
 handbook-engine = { path = "../engine", version = "0.2.0", features = ["test-support"] }
 handbook-flow = { path = "../flow", version = "0.1.1" }

@@ -189,7 +189,9 @@ pub fn input(
 
 pub fn govern(sdk: &HandbookSdkV1, initial: &LocalInitialSetupLocatorV1) {
     let project = GovernanceProjectSelectionV1::InitiallyDeferred(initial.deferral.project.clone());
-    let CurrentProjectGovernanceV1::Deferred { basis: deferred, .. } = sdk
+    let CurrentProjectGovernanceV1::Deferred {
+        basis: deferred, ..
+    } = sdk
         .resolve_current_project_governance(&project, ADMISSION_GOVERNANCE_SCOPE_V1, None)
         .unwrap()
     else {
@@ -211,7 +213,10 @@ pub fn govern(sdk: &HandbookSdkV1, initial: &LocalInitialSetupLocatorV1) {
             sdk.prepare_project_governance_establishment(&request)
                 .unwrap()
         ),
-        ProjectGovernanceExecutionV1::Committed { outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_), .. }
+        ProjectGovernanceExecutionV1::Committed {
+            outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_),
+            ..
+        }
     ));
 }
 

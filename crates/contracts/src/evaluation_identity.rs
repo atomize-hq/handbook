@@ -445,6 +445,10 @@ pub(crate) struct LocalEvidenceSourceAuthorityObservationV2 {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "retain the untagged authority observation variants"
+)]
 pub(crate) enum EvidenceSourceAuthorityObservationV1 {
     Credential(CredentialEvidenceSourceAuthorityObservationV1),
     Local(LocalEvidenceSourceAuthorityObservationV2),

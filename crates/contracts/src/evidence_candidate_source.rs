@@ -100,6 +100,10 @@ pub struct ResolvedEvidenceCandidateObservationV1<'authority> {
 
 /// Internal consuming authority remains explicitly selected. Local advisory
 /// provenance never populates credential registry fields.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "retain the lifetime-sealed evidence authority variants"
+)]
 pub(crate) enum EvidenceCandidateAuthorityV1<'authority> {
     Credential(EvidenceSourceAdmissionV1<'authority>),
     Local {
@@ -312,6 +316,10 @@ where
 /// Normalize an actual native candidate under lifetime-sealed local authority.
 /// The exact Contracts use outcome is owner-derived afresh by the source; its
 /// closure and candidate binding must be the content admitted by Engine.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the native candidate requires these separate authority and source inputs"
+)]
 pub fn resolve_repository_local_candidate_observation_v2<'authority, R>(
     repository_root: &RetainedRepositoryRootV1,
     owner: &crate::ContractOwnerRepositoryV1,

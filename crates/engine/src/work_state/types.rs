@@ -689,6 +689,10 @@ pub struct WorkRevocationReceiptV1 {
     pub effect: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Public callers use the existing unboxed current-item payloads"
+)]
 pub enum WorkCurrentItemV1 {
     Absent,
     Pending {

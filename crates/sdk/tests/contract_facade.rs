@@ -19,7 +19,7 @@ const NOW: &str = "2029-01-01T00:00:00Z";
 #[test]
 fn six_use_case_requests_are_exact_typed_and_canonical() {
     let limits = ContractLimits::packet0();
-    let requests = vec![
+    let requests = [
         UseCaseRequestV1::repository_setup(
             RepositorySetupRequestV1::new(RepositorySetupModeV1::Init, false, true),
             &limits,

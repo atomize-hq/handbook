@@ -51,7 +51,6 @@ pub mod freshness;
 pub mod instance_profile;
 pub mod local_authority;
 pub mod local_charter;
-pub mod work_state;
 pub mod operation_admission;
 mod owner_facts;
 mod posture_transition_facade;
@@ -68,8 +67,8 @@ mod project_posture_tests;
 mod projection;
 pub mod repository_durability;
 pub mod repository_initialization;
-pub mod retained_database;
 pub mod repository_invocation_identity;
+pub mod retained_database;
 pub mod schema_registry;
 pub mod semantic_capability_registry;
 mod snapshot_grounding_capture;
@@ -81,6 +80,7 @@ mod snapshot_memory;
 pub mod snapshot_operation_admission;
 pub mod stable_role_registry;
 pub mod vocabulary_registry;
+pub mod work_state;
 
 pub use approver_registry::{
     ApproverAdminJsonErrorV1, ApproverAdminRequestV1, ApproverAdminResultV1,

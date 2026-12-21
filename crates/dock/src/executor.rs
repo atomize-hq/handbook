@@ -66,11 +66,19 @@ impl DockResolvedFirstPartyBundleV1 {
     ) -> Result<Vec<(String, Vec<u8>)>, DockExecutorErrorV1> {
         if let Some(package_root) = &self.production_package_root {
             let mut files = Vec::new();
-            with_production_source_bundle_v1(package_root, &self.manifest,
-                |relative, bytes, _| { files.push((relative.to_owned(), bytes)); Ok(()) },
+            with_production_source_bundle_v1(
+                package_root,
+                &self.manifest,
+                |relative, bytes, _| {
+                    files.push((relative.to_owned(), bytes));
+                    Ok(())
+                },
                 || Ok(()),
-            ).map_err(|failure| match failure {
-                ProductionSourceBundleFailureV1::Manifest(_) => admission("production manifest is unavailable or changed"),
+            )
+            .map_err(|failure| match failure {
+                ProductionSourceBundleFailureV1::Manifest(_) => {
+                    admission("production manifest is unavailable or changed")
+                }
                 ProductionSourceBundleFailureV1::Bundle(error) => error,
             })?;
             return Ok(files);
@@ -187,42 +195,64 @@ fn with_production_source_bundle_v1<R>(
     use handbook_engine::repository_durability::{
         admit_native_production_manifest_v1, open_production_source_root_v1,
     };
-    let refused = || ProductionSourceBundleFailureV1::Bundle(admission("production source bundle was refused"));
+    let refused = || {
+        ProductionSourceBundleFailureV1::Bundle(admission("production source bundle was refused"))
+    };
     let manifest_bytes = crate::registry::production_manifest_bytes_v1();
     let admission = admit_native_production_manifest_v1(manifest_bytes).map_err(|_| refused())?;
-    if manifest.canonical_json_bytes().map_err(|_| refused())?.as_slice() != manifest_bytes {
+    if manifest
+        .canonical_json_bytes()
+        .map_err(|_| refused())?
+        .as_slice()
+        != manifest_bytes
+    {
         return Err(refused());
     }
     let package = open_production_source_root_v1(package_root)
         .map_err(ProductionSourceBundleFailureV1::Manifest)?;
-    let (_, manifest_guard) = package.read_production_source_manifest_v1(manifest_bytes)
+    let (_, manifest_guard) = package
+        .read_production_source_manifest_v1(manifest_bytes)
         .map_err(ProductionSourceBundleFailureV1::Manifest)?;
-    let bundle = open_production_source_root_v1(package_root.join("bundle"))
-        .map_err(|_| refused())?;
-    let inventory = bundle.retain_production_source_inventory_v1(&admission)
+    let bundle =
+        open_production_source_root_v1(package_root.join("bundle")).map_err(|_| refused())?;
+    let inventory = bundle
+        .retain_production_source_inventory_v1(&admission)
         .map_err(|_| refused())?;
     let mut files = Vec::new();
     for definition in manifest.implementation_bundle().files() {
-        inventory.validate_production_source_inventory_v1().map_err(|_| refused())?;
-        let relative = definition.path().as_str();
-        let (bytes, file) = bundle.read_production_source_member_v1(&admission, relative)
+        inventory
+            .validate_production_source_inventory_v1()
             .map_err(|_| refused())?;
-        let permissions = file.production_source_file_permissions_v1().map_err(|_| refused())?;
+        let relative = definition.path().as_str();
+        let (bytes, file) = bundle
+            .read_production_source_member_v1(&admission, relative)
+            .map_err(|_| refused())?;
+        let permissions = file
+            .production_source_file_permissions_v1()
+            .map_err(|_| refused())?;
         visit(relative, bytes, permissions).map_err(ProductionSourceBundleFailureV1::Bundle)?;
         files.push(file);
     }
-    manifest_guard.validate_production_source_file_v1()
+    manifest_guard
+        .validate_production_source_file_v1()
         .map_err(ProductionSourceBundleFailureV1::Manifest)?;
-    inventory.validate_production_source_inventory_v1().map_err(|_| refused())?;
+    inventory
+        .validate_production_source_inventory_v1()
+        .map_err(|_| refused())?;
     for file in &files {
-        file.validate_production_source_file_v1().map_err(|_| refused())?;
+        file.validate_production_source_file_v1()
+            .map_err(|_| refused())?;
     }
     let result = finish().map_err(ProductionSourceBundleFailureV1::Bundle)?;
     for file in &files {
-        file.validate_production_source_file_v1().map_err(|_| refused())?;
+        file.validate_production_source_file_v1()
+            .map_err(|_| refused())?;
     }
-    inventory.validate_production_source_inventory_v1().map_err(|_| refused())?;
-    manifest_guard.validate_production_source_file_v1()
+    inventory
+        .validate_production_source_inventory_v1()
+        .map_err(|_| refused())?;
+    manifest_guard
+        .validate_production_source_file_v1()
         .map_err(ProductionSourceBundleFailureV1::Manifest)?;
     Ok(result)
 }
@@ -425,7 +455,9 @@ impl DockProcessExecutorV1 {
         if let Some(package_root) = &input.resolved_bundle.production_package_root {
             with_production_source_bundle_v1(package_root, &manifest, |_, _, _| Ok(()), || Ok(()))
                 .map_err(|failure| match failure {
-                    ProductionSourceBundleFailureV1::Manifest(_) => admission("production manifest is unavailable or changed"),
+                    ProductionSourceBundleFailureV1::Manifest(_) => {
+                        admission("production manifest is unavailable or changed")
+                    }
                     ProductionSourceBundleFailureV1::Bundle(error) => error,
                 })?;
         } else {
@@ -440,27 +472,48 @@ impl DockProcessExecutorV1 {
         fs::create_dir(&staged_bundle)
             .and_then(|_| fs::create_dir(&private_cwd))
             .map_err(|_| admission("private execution directory is unavailable"))?;
-        let entrypoint = if let Some(package_root) = &input.resolved_bundle.production_package_root {
-            with_production_source_bundle_v1(package_root, &manifest,
+        let entrypoint = if let Some(package_root) = &input.resolved_bundle.production_package_root
+        {
+            with_production_source_bundle_v1(
+                package_root,
+                &manifest,
                 |relative, bytes, permissions| {
-                    let destination = staged_bundle.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
-                    let parent = destination.parent().ok_or_else(|| invariant("staged bundle member has no parent"))?;
-                    fs::create_dir_all(parent).map_err(|_| admission("private bundle staging is unavailable"))?;
-                    let mut output = fs::OpenOptions::new().write(true).create_new(true).open(destination)
-                        .map_err(|_| admission("implementation bundle changed during private staging"))?;
-                    std::io::Write::write_all(&mut output, &bytes)
-                        .map_err(|_| admission("implementation bundle changed during private staging"))?;
-                    output.set_permissions(permissions)
-                        .map_err(|_| admission("implementation bundle changed during private staging"))?;
+                    let destination =
+                        staged_bundle.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+                    let parent = destination
+                        .parent()
+                        .ok_or_else(|| invariant("staged bundle member has no parent"))?;
+                    fs::create_dir_all(parent)
+                        .map_err(|_| admission("private bundle staging is unavailable"))?;
+                    let mut output = fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(destination)
+                        .map_err(|_| {
+                            admission("implementation bundle changed during private staging")
+                        })?;
+                    std::io::Write::write_all(&mut output, &bytes).map_err(|_| {
+                        admission("implementation bundle changed during private staging")
+                    })?;
+                    output.set_permissions(permissions).map_err(|_| {
+                        admission("implementation bundle changed during private staging")
+                    })?;
                     Ok(())
                 },
                 || verify_bundle(&manifest, &staged_bundle),
-            ).map_err(|failure| match failure {
-                ProductionSourceBundleFailureV1::Manifest(_) => admission("production manifest is unavailable or changed"),
+            )
+            .map_err(|failure| match failure {
+                ProductionSourceBundleFailureV1::Manifest(_) => {
+                    admission("production manifest is unavailable or changed")
+                }
                 ProductionSourceBundleFailureV1::Bundle(error) => error,
             })?
         } else {
-            stage_bundle(&manifest, &input.resolved_bundle.bundle_root, &staged_bundle)?;
+            stage_bundle(
+                &manifest,
+                &input.resolved_bundle.bundle_root,
+                &staged_bundle,
+            )?;
             verify_bundle(&manifest, &staged_bundle)?
         };
         #[cfg(feature = "test-support")]
@@ -802,7 +855,9 @@ fn stage_bundle(
         let copied = std::io::copy(&mut input.take(limit), &mut output)
             .map_err(|_| admission("implementation bundle changed during private staging"))?;
         if copied != definition.length() {
-            return Err(admission("implementation bundle changed during private staging"));
+            return Err(admission(
+                "implementation bundle changed during private staging",
+            ));
         }
         output
             .set_permissions(permissions)

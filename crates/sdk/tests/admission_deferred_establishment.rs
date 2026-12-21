@@ -1,10 +1,11 @@
 mod admission_governance_support;
 use admission_governance_support::*;
-use handbook_contracts::project_admission_governance::{
-    EstablishmentFaultBoundaryV3, GOVERNANCE_CURRENT_PATH_V2,
-};
-use handbook_sdk::admission_governance::*;
+#[cfg(feature = "governance-test-support")]
+use handbook_contracts::project_admission_governance::EstablishmentFaultBoundaryV3;
+use handbook_contracts::project_admission_governance::GOVERNANCE_CURRENT_PATH_V2;
 use handbook_contracts::project_admission_governance::*;
+#[cfg(feature = "governance-test-support")]
+use handbook_sdk::admission_governance::*;
 use handbook_sdk::{HandbookSdkV1, SetupMode, SetupRequest};
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,11 +14,14 @@ use tempfile::tempdir;
 
 fn defer(root: &Path) -> (DeferralCommittedOutcomeV2, DeferredGovernanceBasisV2) {
     let sdk = HandbookSdkV1::open(root);
-    let prepared = prepare_initial_deferred(&sdk, &DeferralRequestInputV2::human_approved(
+    let prepared = prepare_initial_deferred(
+        &sdk,
+        &DeferralRequestInputV2::human_approved(
             "original-deferral",
             "The human approved creating this project and deferring freshness governance.",
-        ))
-        .unwrap();
+        ),
+    )
+    .unwrap();
     let project = prepared.locator().project.clone();
     let original = committed_deferral(initialize_deferred(&sdk, prepared));
     let deferred = match current_scope(
@@ -25,7 +29,9 @@ fn defer(root: &Path) -> (DeferralCommittedOutcomeV2, DeferredGovernanceBasisV2)
         &ProjectAdmissionBindingV3::ScopedChoiceV2(project),
         ADMISSION_GOVERNANCE_SCOPE_V1,
         None,
-    ).unwrap() {
+    )
+    .unwrap()
+    {
         ProjectAdmissionScopeBasisV3::DeferredV2(basis) => basis,
         other => panic!("expected deferred basis: {other:?}"),
     };
@@ -65,12 +71,13 @@ fn committed_deferral(result: DeferralExecutionV2) -> DeferralCommittedOutcomeV2
 }
 
 fn current(sdk: &HandbookSdkV1, project: &ProjectBindingV2) -> EstablishedFromDeferredBasisV3 {
-    match current_scope(&sdk,
-            &ProjectAdmissionBindingV3::ScopedChoiceV2(project.clone()),
-            ADMISSION_GOVERNANCE_SCOPE_V1,
-            None,
-        )
-        .unwrap()
+    match current_scope(
+        sdk,
+        &ProjectAdmissionBindingV3::ScopedChoiceV2(project.clone()),
+        ADMISSION_GOVERNANCE_SCOPE_V1,
+        None,
+    )
+    .unwrap()
     {
         ProjectAdmissionScopeBasisV3::EstablishedFromDeferredV3(basis) => basis,
         other => panic!("expected same-project established basis: {other:?}"),
@@ -143,8 +150,7 @@ fn sdk_prepares_and_establishes_exact_governance_on_the_deferred_project() {
         let sdk = HandbookSdkV1::open(root.path());
         let input = request(&deferred, ceiling, "later-establishment");
         let original_files = retained_files(root.path());
-        let prepared = prepare_deferred_establishment(&sdk, &input)
-            .unwrap();
+        let prepared = prepare_deferred_establishment(&sdk, &input).unwrap();
         let encoded = prepared.locator().canonical_json_bytes().unwrap();
         let locator = DeferredEstablishmentLocatorV3::from_json_bytes(&encoded).unwrap();
         assert_eq!(*prepared.locator(), locator);
@@ -207,7 +213,12 @@ fn sdk_prepares_and_establishes_exact_governance_on_the_deferred_project() {
         ));
         assert_eq!(
             serde_json_canonicalizer::to_vec(&original_g).unwrap(),
-            fs::read(root.path().join(transition_request_storage_path_v3(&locator)).join("outcome.json")).unwrap()
+            fs::read(
+                root.path()
+                    .join(transition_request_storage_path_v3(&locator))
+                    .join("outcome.json")
+            )
+            .unwrap()
         );
         assert_eq!(committed(replay), original_g);
         assert_eq!(
@@ -236,8 +247,7 @@ fn complete_pre_effect_locator_resolves_after_first_consumer_serialization_failu
     let sdk = HandbookSdkV1::open(root.path());
     let input = request(&deferred, 7_200, "lost-sdk-reply");
     let before = retained_files(root.path());
-    let prepared = prepare_deferred_establishment(&sdk, &input)
-        .unwrap();
+    let prepared = prepare_deferred_establishment(&sdk, &input).unwrap();
     let encoded = prepared.locator().canonical_json_bytes().unwrap();
     assert_eq!(retained_files(root.path()), before);
     let execution = establish_deferred(&sdk, prepared);
@@ -256,12 +266,21 @@ fn complete_pre_effect_locator_resolves_after_first_consumer_serialization_failu
     let reopened = HandbookSdkV1::open(root.path());
     let before_replay = retained_files(root.path());
     let replay = resolve_deferred_establishment(&reopened, &locator);
-    assert!(matches!(replay, DeferredEstablishmentExecutionV3::Committed {
-        delivery: GovernanceDeliveryV1::Replay, ..
-    }));
+    assert!(matches!(
+        replay,
+        DeferredEstablishmentExecutionV3::Committed {
+            delivery: GovernanceDeliveryV1::Replay,
+            ..
+        }
+    ));
     assert_eq!(
         serde_json_canonicalizer::to_vec(&original).unwrap(),
-        fs::read(root.path().join(transition_request_storage_path_v3(&locator)).join("outcome.json")).unwrap()
+        fs::read(
+            root.path()
+                .join(transition_request_storage_path_v3(&locator))
+                .join("outcome.json")
+        )
+        .unwrap()
     );
     assert_eq!(committed(replay), original);
     assert_eq!(retained_files(root.path()), before_replay);
@@ -273,8 +292,7 @@ fn historical_sdk_replays_never_restore_or_repair_damaged_current() {
     let (original_d, deferred) = defer(root.path());
     let sdk = HandbookSdkV1::open(root.path());
     let input = request(&deferred, 86_400, "historical-replay");
-    let prepared = prepare_deferred_establishment(&sdk, &input)
-        .unwrap();
+    let prepared = prepare_deferred_establishment(&sdk, &input).unwrap();
     let locator = prepared.locator().clone();
     let original_g = committed(establish_deferred(&sdk, prepared));
     let encoded = DeferredEstablishmentExecutionV3::Committed {
@@ -298,12 +316,13 @@ fn historical_sdk_replays_never_restore_or_repair_damaged_current() {
         committed_deferral(resolve_initial_deferred(&sdk, &original_d.locator)),
         original_d
     );
-    assert!(current_scope(&sdk,
-            &ProjectAdmissionBindingV3::ScopedChoiceV2(deferred.project),
-            ADMISSION_GOVERNANCE_SCOPE_V1,
-            None
-        )
-        .is_err());
+    assert!(current_scope(
+        &sdk,
+        &ProjectAdmissionBindingV3::ScopedChoiceV2(deferred.project),
+        ADMISSION_GOVERNANCE_SCOPE_V1,
+        None
+    )
+    .is_err());
     assert_eq!(retained_files(root.path()), damaged);
 }
 
@@ -318,7 +337,8 @@ fn tagged_scope_and_exact_expected_basis_preserve_owner_limits() {
         relation_fingerprint: deferred.relation_fingerprint.clone(),
     });
     assert_eq!(
-        current_scope(&sdk,
+        current_scope(
+            &sdk,
             &project,
             ADMISSION_GOVERNANCE_SCOPE_V1,
             Some(&expected_d)
@@ -330,27 +350,33 @@ fn tagged_scope_and_exact_expected_basis_preserve_owner_limits() {
         configuration_fingerprint: deferred.outcome_fingerprint.clone(),
         outcome_fingerprint: deferred.outcome_fingerprint.clone(),
     });
-    assert!(current_scope(&sdk,
-            &project,
-            ADMISSION_GOVERNANCE_SCOPE_V1,
-            Some(&wrong_tag)
-        )
-        .is_err());
+    assert!(current_scope(
+        &sdk,
+        &project,
+        ADMISSION_GOVERNANCE_SCOPE_V1,
+        Some(&wrong_tag)
+    )
+    .is_err());
     let mut encoded = serde_json::to_value(&project).unwrap();
     encoded["project_contract"] = serde_json::json!("established_v1");
     let wrong_project_tag =
         ProjectAdmissionBindingV3::from_json_bytes(&serde_json::to_vec(&encoded).unwrap()).unwrap();
-    assert!(current_scope(&sdk, &wrong_project_tag, ADMISSION_GOVERNANCE_SCOPE_V1, None)
-        .is_err());
-    assert!(current_scope(&sdk,
-            &project,
-            "contracts.evidence-freshness-policy/other",
-            None
-        )
-        .is_err());
+    assert!(current_scope(
+        &sdk,
+        &wrong_project_tag,
+        ADMISSION_GOVERNANCE_SCOPE_V1,
+        None
+    )
+    .is_err());
+    assert!(current_scope(
+        &sdk,
+        &project,
+        "contracts.evidence-freshness-policy/other",
+        None
+    )
+    .is_err());
     let input = request(&deferred, 7_200, "expected-exact");
-    let prepared = prepare_deferred_establishment(&sdk, &input)
-        .unwrap();
+    let prepared = prepare_deferred_establishment(&sdk, &input).unwrap();
     committed(establish_deferred(&sdk, prepared));
     let g = current(&sdk, &deferred.project);
     let expected_g = ExpectedProjectAdmissionBasisV3::EstablishedFromDeferredV3(
@@ -361,14 +387,16 @@ fn tagged_scope_and_exact_expected_basis_preserve_owner_limits() {
         },
     );
     let before = retained_files(root.path());
-    assert!(current_scope(&sdk,
-            &project,
-            ADMISSION_GOVERNANCE_SCOPE_V1,
-            Some(&expected_d)
-        )
-        .is_err());
+    assert!(current_scope(
+        &sdk,
+        &project,
+        ADMISSION_GOVERNANCE_SCOPE_V1,
+        Some(&expected_d)
+    )
+    .is_err());
     assert_eq!(
-        current_scope(&sdk,
+        current_scope(
+            &sdk,
             &project,
             ADMISSION_GOVERNANCE_SCOPE_V1,
             Some(&expected_g)
@@ -380,10 +408,14 @@ fn tagged_scope_and_exact_expected_basis_preserve_owner_limits() {
     if let ExpectedProjectAdmissionBasisV3::EstablishedFromDeferredV3(ref mut basis) = wrong_g {
         basis.relation_fingerprint = deferred.relation_fingerprint.clone();
     }
-    assert!(current_scope(&sdk, &project, ADMISSION_GOVERNANCE_SCOPE_V1, Some(&wrong_g))
-        .is_err());
-    assert!(prepare_deferred_establishment(&sdk, &input)
-        .is_err());
+    assert!(current_scope(
+        &sdk,
+        &project,
+        ADMISSION_GOVERNANCE_SCOPE_V1,
+        Some(&wrong_g)
+    )
+    .is_err());
+    assert!(prepare_deferred_establishment(&sdk, &input).is_err());
     assert_eq!(retained_files(root.path()), before);
 }
 
@@ -394,8 +426,7 @@ fn missing_claim_and_future_inventory_cannot_supply_sdk_eligibility() {
         let (_, deferred) = defer(root.path());
         let sdk = HandbookSdkV1::open(root.path());
         let input = request(&deferred, 7_200, "damaged-predecessor");
-        let prepared = prepare_deferred_establishment(&sdk, &input)
-            .unwrap();
+        let prepared = prepare_deferred_establishment(&sdk, &input).unwrap();
         if missing_claim {
             fs::remove_file(
                 root.path()
@@ -406,24 +437,30 @@ fn missing_claim_and_future_inventory_cannot_supply_sdk_eligibility() {
             fs::create_dir(root.path().join(".handbook/admission-governance/v4")).unwrap();
         }
         let before = retained_files(root.path());
-        let sdk_error = prepare_deferred_establishment(&sdk, &input)
-            .unwrap_err();
+        let sdk_error = prepare_deferred_establishment(&sdk, &input).unwrap_err();
         let expected = if missing_claim {
-            GovernanceRefusalV1::new("original_claim_unavailable", "Original claim, receipt and root guard must remain retained")
+            GovernanceRefusalV1::new(
+                "original_claim_unavailable",
+                "Original claim, receipt and root guard must remain retained",
+            )
         } else {
-            GovernanceRefusalV1::new("filesystem_BoundExceeded", "retained directory listing exceeded its entry limit")
+            GovernanceRefusalV1::new(
+                "filesystem_BoundExceeded",
+                "retained directory listing exceeded its entry limit",
+            )
         };
         assert_eq!(sdk_error, expected);
         assert!(matches!(
             establish_deferred(&sdk, prepared),
             DeferredEstablishmentExecutionV3::Refused { .. }
         ));
-        assert!(current_scope(&sdk,
-                &ProjectAdmissionBindingV3::ScopedChoiceV2(deferred.project),
-                ADMISSION_GOVERNANCE_SCOPE_V1,
-                None
-            )
-            .is_err());
+        assert!(current_scope(
+            &sdk,
+            &ProjectAdmissionBindingV3::ScopedChoiceV2(deferred.project),
+            ADMISSION_GOVERNANCE_SCOPE_V1,
+            None
+        )
+        .is_err());
         assert_eq!(retained_files(root.path()), before);
     }
 }
@@ -442,15 +479,25 @@ fn sdk_preserves_noncommit_uncertainty_and_exact_native_recovery() {
         let input = request(&deferred, 7_200, "interrupted-sdk-operation");
         let prepared = prepare_deferred_establishment(&sdk, &input).unwrap();
         let locator = prepared.locator().clone();
-        let interrupted = establish_deferred_with_fault(&sdk, prepared, GovernanceTestFaultV1::Establishment(boundary));
+        let interrupted = establish_deferred_with_fault(
+            &sdk,
+            prepared,
+            GovernanceTestFaultV1::Establishment(boundary),
+        );
         assert!(matches!(
             &interrupted,
             DeferredEstablishmentExecutionV3::Uncertain { locator: original, .. } if original == &locator
         ));
         let replay = resolve_deferred_establishment(&sdk, &locator);
         match &replay {
-            DeferredEstablishmentExecutionV3::Committed { outcome, delivery: GovernanceDeliveryV1::Replay } => assert_eq!(outcome.locator, locator),
-            DeferredEstablishmentExecutionV3::NotCommitted { outcome, delivery: GovernanceDeliveryV1::Replay } => assert_eq!(outcome.locator, locator),
+            DeferredEstablishmentExecutionV3::Committed {
+                outcome,
+                delivery: GovernanceDeliveryV1::Replay,
+            } => assert_eq!(outcome.locator, locator),
+            DeferredEstablishmentExecutionV3::NotCommitted {
+                outcome,
+                delivery: GovernanceDeliveryV1::Replay,
+            } => assert_eq!(outcome.locator, locator),
             other => panic!("expected exact original replay: {other:?}"),
         }
         if boundary == EstablishmentFaultBoundaryV3::Stage(2) {
@@ -459,7 +506,8 @@ fn sdk_preserves_noncommit_uncertainty_and_exact_native_recovery() {
                 DeferredEstablishmentExecutionV3::NotCommitted { .. }
             ));
             assert_eq!(
-                current_scope(&sdk,
+                current_scope(
+                    &sdk,
                     &ProjectAdmissionBindingV3::ScopedChoiceV2(deferred.project.clone()),
                     ADMISSION_GOVERNANCE_SCOPE_V1,
                     None
@@ -468,18 +516,14 @@ fn sdk_preserves_noncommit_uncertainty_and_exact_native_recovery() {
                 ProjectAdmissionScopeBasisV3::DeferredV2(deferred.clone())
             );
             let next = request(&deferred, 86_400, "new-approved-attempt");
-            let prepared = prepare_deferred_establishment(&sdk, &next)
-                .unwrap();
+            let prepared = prepare_deferred_establishment(&sdk, &next).unwrap();
             committed(establish_deferred(&sdk, prepared));
             assert_eq!(
                 current(&sdk, &deferred.project).configuration.bindings[0]
                     .max_observation_age_seconds,
                 86_400
             );
-            assert_eq!(
-                resolve_deferred_establishment(&sdk, &locator),
-                replay
-            );
+            assert_eq!(resolve_deferred_establishment(&sdk, &locator), replay);
         } else {
             assert!(matches!(
                 replay,
@@ -526,25 +570,30 @@ fn additive_sdk_methods_leave_all_generic_catalogs_unchanged() {
 fn v3_tagged_resolution_preserves_the_existing_v1_project_contract() {
     let root = tempdir().unwrap();
     let sdk = HandbookSdkV1::open(root.path());
-    let prepared = prepare_initial_established(&sdk, &GovernanceRequestInputV1::standalone_freshness(
+    let prepared = prepare_initial_established(
+        &sdk,
+        &GovernanceRequestInputV1::standalone_freshness(
             7_200,
             "existing-v1",
             "The human approved this exact fresh-project governance.",
-        ))
-        .unwrap();
+        ),
+    )
+    .unwrap();
     let locator = prepared.locator().clone();
     assert!(matches!(
         initialize_established(&sdk, prepared),
         GovernanceExecutionV1::Committed { .. }
     ));
-    let active = current_initial_established(&sdk, &locator.project, ADMISSION_GOVERNANCE_SCOPE_V1, None)
-        .unwrap();
+    let active =
+        current_initial_established(&sdk, &locator.project, ADMISSION_GOVERNANCE_SCOPE_V1, None)
+            .unwrap();
     let expected = ExpectedProjectAdmissionBasisV3::EstablishedV1(ExpectedGovernanceBasisV1 {
         configuration_fingerprint: active.configuration_fingerprint.clone(),
         outcome_fingerprint: active.outcome_fingerprint.clone(),
     });
     assert_eq!(
-        current_scope(&sdk,
+        current_scope(
+            &sdk,
             &ProjectAdmissionBindingV3::EstablishedV1(locator.project),
             ADMISSION_GOVERNANCE_SCOPE_V1,
             Some(&expected)
@@ -554,6 +603,13 @@ fn v3_tagged_resolution_preserves_the_existing_v1_project_contract() {
     );
 }
 
+#[cfg_attr(
+    not(feature = "governance-test-support"),
+    allow(
+        dead_code,
+        reason = "retain the feature-gated process test wait helper"
+    )
+)]
 fn wait_file(path: &Path) {
     let started = std::time::Instant::now();
     while !path.exists() {
@@ -583,7 +639,11 @@ fn deferred_establishment_sdk_process_worker() {
     )
     .unwrap();
     // The SDK fault hook pauses the winning semantic operation at the owner boundary.
-    let native_winner = if mode == "winner" { Some(prepare_deferred_establishment(&sdk, &locator.request).unwrap()) } else { None };
+    let native_winner = if mode == "winner" {
+        Some(prepare_deferred_establishment(&sdk, &locator.request).unwrap())
+    } else {
+        None
+    };
     let prepared = if matches!(mode.as_str(), "same" | "different") {
         let input = if mode == "different" {
             DeferredEstablishmentRequestV3::human_approved(
@@ -597,10 +657,7 @@ fn deferred_establishment_sdk_process_worker() {
         } else {
             locator.request.clone()
         };
-        Some(
-            prepare_deferred_establishment(&sdk, &input)
-                .unwrap(),
-        )
+        Some(prepare_deferred_establishment(&sdk, &input).unwrap())
     } else {
         None
     };
@@ -645,12 +702,13 @@ fn deferred_establishment_sdk_process_worker() {
             serde_json::json!({"ok":true,"identity":identity.repository_identity_fingerprint()})
         }
         "current" => {
-            let basis = current_scope(&sdk,
-                    &ProjectAdmissionBindingV3::ScopedChoiceV2(locator.request.project.clone()),
-                    ADMISSION_GOVERNANCE_SCOPE_V1,
-                    None,
-                )
-                .unwrap();
+            let basis = current_scope(
+                &sdk,
+                &ProjectAdmissionBindingV3::ScopedChoiceV2(locator.request.project.clone()),
+                ADMISSION_GOVERNANCE_SCOPE_V1,
+                None,
+            )
+            .unwrap();
             serde_json::json!({"ok":true,"basis":basis})
         }
         "recover" => {
@@ -669,6 +727,10 @@ fn deferred_establishment_sdk_process_worker() {
     fs::write(control.join(format!("{mode}.completed")), b"complete").unwrap();
 }
 
+#[cfg_attr(
+    not(feature = "governance-test-support"),
+    allow(dead_code, reason = "retain process test child cleanup")
+)]
 struct Workers(Vec<std::process::Child>);
 impl Drop for Workers {
     fn drop(&mut self) {
@@ -679,6 +741,13 @@ impl Drop for Workers {
     }
 }
 
+#[cfg_attr(
+    not(feature = "governance-test-support"),
+    allow(
+        dead_code,
+        reason = "retain the feature-gated process test result helper"
+    )
+)]
 fn wait_result(child: &mut std::process::Child, path: &Path) {
     let started = std::time::Instant::now();
     while !path.exists() {
@@ -697,6 +766,13 @@ fn wait_result(child: &mut std::process::Child, path: &Path) {
     }
 }
 
+#[cfg_attr(
+    not(feature = "governance-test-support"),
+    allow(
+        dead_code,
+        reason = "retain the feature-gated process test worker helper"
+    )
+)]
 fn worker(root: &Path, control: &Path, mode: &str, boundary: &str) -> std::process::Child {
     std::process::Command::new(std::env::current_exe().unwrap())
         .args([

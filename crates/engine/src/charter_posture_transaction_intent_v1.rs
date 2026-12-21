@@ -1183,7 +1183,9 @@ pub(crate) fn validate_utc_second_v1(
     let max_day = match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
         2 => 28,
         _ => 0,
     };
@@ -1230,4 +1232,24 @@ fn is_lowercase_hex(value: u8) -> bool {
 
 fn invalid(detail: impl Into<String>) -> PostureRecordValidationErrorV1 {
     PostureRecordValidationErrorV1::new(detail)
+}
+
+#[cfg(test)]
+mod utc_second_tests {
+    use super::validate_utc_second_v1;
+
+    #[test]
+    fn leap_days_follow_the_gregorian_century_rule() {
+        for value in ["2000-02-29T00:00:00Z", "2024-02-29T23:59:59Z"] {
+            assert!(validate_utc_second_v1(value, "time").is_ok(), "{value}");
+        }
+        for value in [
+            "1900-02-29T00:00:00Z",
+            "2100-02-29T00:00:00Z",
+            "2023-02-29T00:00:00Z",
+            "0000-02-29T00:00:00Z",
+        ] {
+            assert!(validate_utc_second_v1(value, "time").is_err(), "{value}");
+        }
+    }
 }

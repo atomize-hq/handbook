@@ -6,7 +6,7 @@ use handbook_engine::{
 #[cfg(unix)]
 use handbook_engine::{setup_starter_template_bytes, CanonicalArtifactKind};
 #[cfg(unix)]
-use handbook_flow::{resolve, ResolveRequest};
+use handbook_flow::{resolve, PacketSelectionStatus as FlowPacketSelectionStatus, ResolveRequest};
 #[cfg(unix)]
 use handbook_flow::{
     BudgetDisposition, BudgetPolicy, PacketSectionMode, PacketVariant, ReadyPacketNextSafeAction,
@@ -199,7 +199,7 @@ fn optional_artifact_read_error_blocks_without_refusal() {
 
     let result = resolve(repo_root, ResolveRequest::default()).expect("resolve");
 
-    assert_eq!(result.selection.status, PacketSelectionStatus::Selected);
+    assert_eq!(result.selection.status, FlowPacketSelectionStatus::Selected);
     assert!(result.refusal.is_none());
     assert!(!result.packet_result.sections.is_empty());
     assert!(
@@ -234,7 +234,7 @@ fn missing_optional_project_context_emits_omission_note() {
 
     let result = resolve(repo_root, ResolveRequest::default()).expect("resolve");
 
-    assert_eq!(result.selection.status, PacketSelectionStatus::Blocked);
+    assert_eq!(result.selection.status, FlowPacketSelectionStatus::Blocked);
     let refusal = result
         .refusal
         .expect("required selected Project Context refusal");
@@ -271,7 +271,7 @@ fn semantically_invalid_optional_project_context_is_omitted_from_ready_packet() 
 
     let result = resolve(repo_root, ResolveRequest::default()).expect("resolve");
 
-    assert_eq!(result.selection.status, PacketSelectionStatus::Blocked);
+    assert_eq!(result.selection.status, FlowPacketSelectionStatus::Blocked);
     let refusal = result
         .refusal
         .expect("invalid selected Project Context refusal");
@@ -300,7 +300,7 @@ fn semantically_invalid_required_charter_blocks_with_required_artifact_invalid()
 
     let result = resolve(repo_root, ResolveRequest::default()).expect("resolve");
 
-    assert_eq!(result.selection.status, PacketSelectionStatus::Blocked);
+    assert_eq!(result.selection.status, FlowPacketSelectionStatus::Blocked);
     let refusal = result.refusal.expect("refusal");
     assert_eq!(
         refusal.category,
@@ -332,7 +332,7 @@ fn required_starter_template_blocks_without_ready_packet() {
 
     let result = resolve(repo_root, ResolveRequest::default()).expect("resolve");
 
-    assert_eq!(result.selection.status, PacketSelectionStatus::Blocked);
+    assert_eq!(result.selection.status, FlowPacketSelectionStatus::Blocked);
     let refusal = result.refusal.expect("refusal");
     assert_eq!(
         refusal.category,
@@ -787,7 +787,7 @@ fn resolver_redacts_packet_body_for_unsupported_live_execution_requests() {
     )
     .expect("resolve");
 
-    assert_eq!(result.selection.status, PacketSelectionStatus::Blocked);
+    assert_eq!(result.selection.status, FlowPacketSelectionStatus::Blocked);
     assert!(result.refusal.is_some());
     assert!(result.packet_result.sections.is_empty());
     assert!(result

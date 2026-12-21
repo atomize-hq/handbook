@@ -98,7 +98,8 @@ pub fn supplied_initial_request() -> LocalInitialSetupRequestV1 {
         deferral: InitialDeferralRequestV1::human_approved(
             "packet2-deferral",
             "The supplied test human approved this exact scoped deferral.",
-        ).unwrap(),
+        )
+        .unwrap(),
         charter: NativeLocalCharterRequestV1 {
             request_key: "packet2-charter".into(),
             intake: CharterIntakeEnvelope {
@@ -239,8 +240,11 @@ impl InstalledProductionPackage {
         fs::create_dir_all(staged_executable.parent().unwrap()).unwrap();
         fs::write(&staged_executable, bytes).unwrap();
         #[cfg(unix)]
-        fs::set_permissions(&staged_executable, fs::metadata(&executable).unwrap().permissions())
-            .unwrap();
+        fs::set_permissions(
+            &staged_executable,
+            fs::metadata(&executable).unwrap().permissions(),
+        )
+        .unwrap();
         fs::write(
             package_root.join("manifest.json"),
             manifest.canonical_json_bytes().unwrap(),
@@ -579,6 +583,10 @@ pub fn append_definition(
     .unwrap()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the test transition requires separate authority, definition, state, review, and key inputs"
+)]
 pub fn transition(
     root: &Path,
     owner: &ContractOwnerRepositoryV1,

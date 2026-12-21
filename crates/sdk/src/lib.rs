@@ -6,7 +6,6 @@
 use std::path::{Path, PathBuf};
 
 pub mod admission_governance;
-mod governance_v1;
 pub mod artifact;
 mod author;
 mod author_route_api;
@@ -17,10 +16,14 @@ mod decision_log;
 mod doctor;
 mod error;
 pub mod flow_api;
+mod governance_v1;
 pub mod local_check;
 pub mod local_evaluation;
+#[expect(
+    clippy::result_large_err,
+    reason = "retain the versioned LocalSetupRefusalV1 by-value public contract"
+)]
 pub mod local_setup;
-pub mod work_state;
 pub mod pipeline_route_api;
 mod profile_readiness;
 mod refusal;
@@ -29,6 +32,7 @@ mod repo_file_access;
 mod resolver;
 mod route_state;
 mod setup;
+pub mod work_state;
 
 pub use author_route_api::{
     ApproverCommandRequest, ApproverMapping, ApproverOperation, ApproverOperationProjection,

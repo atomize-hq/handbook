@@ -124,7 +124,7 @@ pub use flow_operation::{
 };
 pub(crate) use invocation::measure_repository_setup_invocation;
 pub use invocation::{
-    WorkObjectPathHealthResultV1, ApproverAdministrationDetailsV1, ApproverAdministrationOperationV1,
+    ApproverAdministrationDetailsV1, ApproverAdministrationOperationV1,
     ApproverAdministrationResultV1, ArtifactApplicabilityV1, ArtifactInspectionReasonV1,
     ArtifactInspectionStatusV1, AuthorCharterDetailsV1, AuthorCharterOperationV1,
     AuthorCharterResultV1, AuthorInputTransportRouteV1, AuthorProjectContextDetailsV1,
@@ -147,6 +147,7 @@ pub use invocation::{
     RepositorySetupResultV1, RepositorySetupRootActionV1, RepositorySetupSizeBoundsV1,
     TransportFailureDetailsV1, TransportFailureKind, TransportFailureV1, TransportIoErrorKindV1,
     TransportIoErrorV1, TransportPresentationViewV1, UseCaseCauseV1, UseCaseResponseV1,
+    WorkObjectPathHealthResultV1,
 };
 pub(crate) use invocation_dispatch::{
     dispatch_invocation, dispatch_invocation_with_snapshot_source, dispatch_tauri_invocation,

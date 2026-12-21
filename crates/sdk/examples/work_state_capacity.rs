@@ -41,43 +41,95 @@ fn native_bytes(path: &Path) -> (u64, u64, u64) {
 // Finite same-original protocol. All observations (including uncertainty) are
 // external proof data; no transition supplies replacement authority or a new key.
 pub fn finish_same_original(
-    sdk:&HandbookSdkV1, locator:&WorkRequestLocatorV1,
-    mut result:WorkExecutionV1<WorkRegistrationReceiptV1>,
-    mut retry:impl FnMut()->PreparedWorkRegistrationV1,
-    trace:&mut std::fs::File,
-)->Result<WorkRegistrationReceiptV1,String>{
+    sdk: &HandbookSdkV1,
+    locator: &WorkRequestLocatorV1,
+    mut result: WorkExecutionV1<WorkRegistrationReceiptV1>,
+    mut retry: impl FnMut() -> PreparedWorkRegistrationV1,
+    trace: &mut std::fs::File,
+) -> Result<WorkRegistrationReceiptV1, String> {
     use std::io::Write;
-    let canonical=locator.canonical_json_bytes().map_err(|e|format!("{e:?}"))?;
-    let mut record=|stage:&str,result:&WorkExecutionV1<WorkRegistrationReceiptV1>|->Result<(),String>{
+    let canonical = locator
+        .canonical_json_bytes()
+        .map_err(|e| format!("{e:?}"))?;
+    let mut record = |stage: &str,
+                      result: &WorkExecutionV1<WorkRegistrationReceiptV1>|
+     -> Result<(), String> {
         writeln!(trace,"{}",serde_json::json!({"request_key":locator.input.request_key,"stage":stage,"execution":result})).map_err(|e|e.to_string())?;
-        trace.sync_data().map_err(|e|e.to_string())
+        trace.sync_data().map_err(|e| e.to_string())
     };
-    record("invoke",&result)?;
+    record("invoke", &result)?;
     for attempt in 0..2 {
-        if matches!(result.disposition,WorkDispositionV1::Committed|WorkDispositionV1::Replayed){
-            let receipt=result.outcome.ok_or("terminal success missing exact receipt")?;
-            if receipt.locator.canonical_json_bytes().map_err(|e|format!("{e:?}"))?!=canonical{return Err("terminal receipt changed saved original".into());}
+        if matches!(
+            result.disposition,
+            WorkDispositionV1::Committed | WorkDispositionV1::Replayed
+        ) {
+            let receipt = result
+                .outcome
+                .ok_or("terminal success missing exact receipt")?;
+            if receipt
+                .locator
+                .canonical_json_bytes()
+                .map_err(|e| format!("{e:?}"))?
+                != canonical
+            {
+                return Err("terminal receipt changed saved original".into());
+            }
             return Ok(receipt);
         }
-        if matches!(result.disposition,WorkDispositionV1::Uncertain|WorkDispositionV1::Pending){
-            result=sdk.resolve_work_registration_request(locator);record("resolve",&result)?;
-            if matches!(result.disposition,WorkDispositionV1::Pending|WorkDispositionV1::Uncertain){
-                result=sdk.recover_work_registration_request(locator);record("recover",&result)?;
+        if matches!(
+            result.disposition,
+            WorkDispositionV1::Uncertain | WorkDispositionV1::Pending
+        ) {
+            result = sdk.resolve_work_registration_request(locator);
+            record("resolve", &result)?;
+            if matches!(
+                result.disposition,
+                WorkDispositionV1::Pending | WorkDispositionV1::Uncertain
+            ) {
+                result = sdk.recover_work_registration_request(locator);
+                record("recover", &result)?;
             }
-            if matches!(result.disposition,WorkDispositionV1::Committed|WorkDispositionV1::Replayed){continue;}
+            if matches!(
+                result.disposition,
+                WorkDispositionV1::Committed | WorkDispositionV1::Replayed
+            ) {
+                continue;
+            }
         }
-        if result.disposition==WorkDispositionV1::Unaccepted&&attempt==0 {
-            let prepared=retry();
-            if prepared.locator().canonical_json_bytes().map_err(|e|format!("{e:?}"))?!=canonical{return Err("repreparation changed saved original".into());}
-            result=sdk.register_work_item(prepared);record("retry-same-original",&result)?;
-        }else{return Err(format!("bounded original protocol stopped: {result:?}"));}
+        if result.disposition == WorkDispositionV1::Unaccepted && attempt == 0 {
+            let prepared = retry();
+            if prepared
+                .locator()
+                .canonical_json_bytes()
+                .map_err(|e| format!("{e:?}"))?
+                != canonical
+            {
+                return Err("repreparation changed saved original".into());
+            }
+            result = sdk.register_work_item(prepared);
+            record("retry-same-original", &result)?;
+        } else {
+            return Err(format!("bounded original protocol stopped: {result:?}"));
+        }
     }
-    if matches!(result.disposition,WorkDispositionV1::Committed|WorkDispositionV1::Replayed){
-        let receipt=result.outcome.ok_or("terminal success missing receipt")?;
-        if receipt.locator.canonical_json_bytes().map_err(|e|format!("{e:?}"))?!=canonical{return Err("terminal receipt changed saved original".into());}
+    if matches!(
+        result.disposition,
+        WorkDispositionV1::Committed | WorkDispositionV1::Replayed
+    ) {
+        let receipt = result.outcome.ok_or("terminal success missing receipt")?;
+        if receipt
+            .locator
+            .canonical_json_bytes()
+            .map_err(|e| format!("{e:?}"))?
+            != canonical
+        {
+            return Err("terminal receipt changed saved original".into());
+        }
         return Ok(receipt);
     }
-    Err(format!("same original remained unresolved after finite protocol: {result:?}"))
+    Err(format!(
+        "same original remained unresolved after finite protocol: {result:?}"
+    ))
 }
 fn main() {
     let root = PathBuf::from(
@@ -85,11 +137,29 @@ fn main() {
             .nth(1)
             .expect("owned empty project path required"),
     );
-    let proof=PathBuf::from(std::env::args().nth(2).expect("precreated external proof directory required"));
-    assert!(proof.is_dir(),"proof directory must exist before retained project capture");
-    assert!(!proof.starts_with(&root)&&!root.starts_with(&proof),"proof path must be disjoint");
-    let mut trace=std::fs::OpenOptions::new().create_new(true).write(true).open(proof.join("original-transitions.jsonl")).unwrap();
-    let mut current=std::fs::OpenOptions::new().create_new(true).write(true).open(proof.join("current-original.json")).unwrap();
+    let proof = PathBuf::from(
+        std::env::args()
+            .nth(2)
+            .expect("precreated external proof directory required"),
+    );
+    assert!(
+        proof.is_dir(),
+        "proof directory must exist before retained project capture"
+    );
+    assert!(
+        !proof.starts_with(&root) && !root.starts_with(&proof),
+        "proof path must be disjoint"
+    );
+    let mut trace = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(proof.join("original-transitions.jsonl"))
+        .unwrap();
+    let mut current = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(proof.join("current-original.json"))
+        .unwrap();
     assert!(!root.exists(), "never replace an existing project");
     std::fs::create_dir_all(&root).unwrap();
     let started = Instant::now();
@@ -112,11 +182,28 @@ fn main() {
         let prepared = sdk
             .prepare_work_registration(&initial, &grant, input.clone())
             .unwrap();
-        let locator=prepared.locator().clone();
-        {use std::io::{Write,Seek,SeekFrom};current.set_len(0).unwrap();current.seek(SeekFrom::Start(0)).unwrap();current.write_all(&locator.canonical_json_bytes().unwrap()).unwrap();current.sync_all().unwrap();}
+        let locator = prepared.locator().clone();
+        {
+            use std::io::{Seek, SeekFrom, Write};
+            current.set_len(0).unwrap();
+            current.seek(SeekFrom::Start(0)).unwrap();
+            current
+                .write_all(&locator.canonical_json_bytes().unwrap())
+                .unwrap();
+            current.sync_all().unwrap();
+        }
         let out = sdk.register_work_item(prepared);
-        let receipt=finish_same_original(&sdk,&locator,out,||sdk.prepare_work_registration(&initial,&grant,input.clone()).unwrap(),&mut trace)
-            .unwrap_or_else(|e|panic!("at {n}, SAME saved original: {e}"));
+        let receipt = finish_same_original(
+            &sdk,
+            &locator,
+            out,
+            || {
+                sdk.prepare_work_registration(&initial, &grant, input.clone())
+                    .unwrap()
+            },
+            &mut trace,
+        )
+        .unwrap_or_else(|e| panic!("at {n}, SAME saved original: {e}"));
         if [0, 50_000, 99_999].contains(&n) {
             early.push(receipt);
         }

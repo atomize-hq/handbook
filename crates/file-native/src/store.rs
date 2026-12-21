@@ -276,7 +276,7 @@ struct Plan {
 )]
 enum ActiveCell {
     Idle(Selected),
-    Owned(Plan),
+    Owned(Box<Plan>),
 }
 struct BuiltBranch {
     branch: Branch,
@@ -683,7 +683,11 @@ impl<B: Backend> Database<B> {
             .verified_scope_original(v, scope)?
             .map(|original| original.reference))
     }
-    fn verified_scope_original(&self, v: &Version, scope: &str) -> Result<Option<OriginalEvidence>> {
+    fn verified_scope_original(
+        &self,
+        v: &Version,
+        scope: &str,
+    ) -> Result<Option<OriginalEvidence>> {
         let bytes = self.indexed(v, &format!("e/{}", digest(scope.as_bytes())))?;
         let Some(bytes) = bytes else { return Ok(None) };
         let head: ScopeHead = serde_json::from_slice(&bytes)?;
@@ -858,11 +862,15 @@ impl<B: Backend> Database<B> {
                 if value.as_ref().is_some_and(|value| value == &bytes) {
                     reused = Some(old.clone());
                     #[cfg(feature = "test-support")]
-                    { counts.reused_values += 1; }
+                    {
+                        counts.reused_values += 1;
+                    }
                 } else {
                     objects.retire(id);
                     #[cfg(feature = "test-support")]
-                    { counts.value_retirements += 1; }
+                    {
+                        counts.value_retirements += 1;
+                    }
                 }
             }
             let value = match value {
@@ -877,7 +885,9 @@ impl<B: Backend> Database<B> {
                         None => {
                             let id = objects.write(bytes)?.into_bytes();
                             #[cfg(feature = "test-support")]
-                            { counts.value_allocations += 1; }
+                            {
+                                counts.value_allocations += 1;
+                            }
                             id
                         }
                     }
@@ -1170,7 +1180,7 @@ impl<B: Backend> Database<B> {
             negative: negative.branch,
         };
         self.validate_plan(&plan)?;
-        let owned = encode(&ActiveCell::Owned(plan.clone()))?;
+        let owned = encode(&ActiveCell::Owned(Box::new(plan.clone())))?;
         boundary(PublicationBoundary::BeforeOwnership)?;
         guard()?;
         self.io.validate_lock(GATE, &gate)?;
@@ -1475,5 +1485,24 @@ impl<B: Backend> ReadView for Snapshot<B> {
     }
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
         Snapshot::get(self, key)
+    }
+}
+
+#[cfg(test)]
+mod active_cell_format_tests {
+    use super::{encode, ActiveCell};
+
+    #[test]
+    fn retained_owned_control_record_keeps_exact_json_bytes() {
+        let original = concat!(
+            r#"{"state":"owned","value":{"prior":{"version":{"sequence":1,"root":null,"store":"s","records":0,"indexed_originals":0,"logical_bytes":0},"token":"prior"},"#,
+            r#""positive":{"candidate":{"version":{"sequence":2,"root":null,"store":"s","records":1,"indexed_originals":1,"logical_bytes":2},"token":"positive"},"#,
+            r#""original":{"key":"key","fingerprint":"fingerprint","outcome":{"disposition":"Selected","sequence":2,"value":[1,2]}},"owned":["object"],"event":{"sequence":2,"token":"positive","retired":["old"]}},"#,
+            r#""negative":{"candidate":{"version":{"sequence":2,"root":null,"store":"s","records":0,"indexed_originals":1,"logical_bytes":0},"token":"negative"},"#,
+            r#""original":{"key":"key","fingerprint":"fingerprint","outcome":{"disposition":"NotSelected","sequence":2,"value":[]}},"owned":[],"event":{"sequence":2,"token":"negative","retired":[]}}}}"#,
+        );
+        let cell: ActiveCell = serde_json::from_str(original).unwrap();
+        assert!(matches!(cell, ActiveCell::Owned(_)));
+        assert_eq!(encode(&cell).unwrap(), original.as_bytes());
     }
 }

@@ -92,7 +92,8 @@ fn supplied_request() -> LocalInitialSetupRequestV1 {
         deferral: InitialDeferralRequestV1::human_approved(
             "deferral-once",
             "The human supplied and approved the initial scoped deferral.",
-        ).unwrap(),
+        )
+        .unwrap(),
         charter: NativeLocalCharterRequestV1 {
             request_key: "charter-once".into(),
             intake: CharterIntakeEnvelope {
@@ -165,7 +166,13 @@ fn established(sdk: &HandbookSdkV1) -> (LocalInitialSetupLocatorV1, LocalInitial
     let locator = prepared.locator().clone();
     let execution = sdk.establish_local_initial_setup(prepared);
     assert!(
-        matches!(execution.deferral, ProjectGovernanceExecutionV1::Committed { outcome: ProjectGovernanceCommittedV1::InitialDeferred(_), .. }),
+        matches!(
+            execution.deferral,
+            ProjectGovernanceExecutionV1::Committed {
+                outcome: ProjectGovernanceCommittedV1::InitialDeferred(_),
+                ..
+            }
+        ),
         "deferral did not commit"
     );
     assert_eq!(
@@ -478,7 +485,13 @@ fn charter_commit_and_terms_refusal_remain_separately_attributable() {
     assert!(!operating_lock.exists());
     let recovered = sdk.resume_local_initial_setup_request(&locator).unwrap();
     assert!(
-        matches!(recovered.deferral, ProjectGovernanceExecutionV1::Committed { outcome: ProjectGovernanceCommittedV1::InitialDeferred(_), .. }),
+        matches!(
+            recovered.deferral,
+            ProjectGovernanceExecutionV1::Committed {
+                outcome: ProjectGovernanceCommittedV1::InitialDeferred(_),
+                ..
+            }
+        ),
         "original deferral did not replay"
     );
     assert!(recovered.terms.as_ref().unwrap().outcome.is_none());
@@ -545,9 +558,14 @@ fn native_process_child() {
     if mode == "crash" || mode == "crash_before_terms" {
         let request = supplied_request();
         let deferral = sdk
-            .prepare_initial_project_governance(&InitialProjectGovernanceV1::Deferred(request.deferral.clone()))
+            .prepare_initial_project_governance(&InitialProjectGovernanceV1::Deferred(
+                request.deferral.clone(),
+            ))
             .unwrap();
-        let ProjectGovernanceLocatorV1::InitializeDeferred(original_deferral) = deferral.locator() else { panic!("expected D locator") };
+        let ProjectGovernanceLocatorV1::InitializeDeferred(original_deferral) = deferral.locator()
+        else {
+            panic!("expected D locator")
+        };
         let binding = LocalProjectBindingV1 {
             initialization_claim: original_deferral.initialization_claim.clone(),
         };
@@ -589,7 +607,10 @@ fn native_process_child() {
         file.sync_all().unwrap();
         assert!(matches!(
             sdk.initialize_project_governance(deferral),
-            ProjectGovernanceExecutionV1::Committed { outcome: ProjectGovernanceCommittedV1::InitialDeferred(_), .. }
+            ProjectGovernanceExecutionV1::Committed {
+                outcome: ProjectGovernanceCommittedV1::InitialDeferred(_),
+                ..
+            }
         ));
         let established =
             handbook_engine::local_charter::NativeLocalCharterServiceV1::establish(&root, charter);
@@ -671,6 +692,10 @@ fn actual_process_interruption_reopens_and_finishes_only_original_terms() {
 }
 
 #[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "retain the versioned setup refusal returned by the revoke worker"
+)]
 fn paused_actual_validation_serializes_revoke_before_later_use_refuses() {
     use std::sync::mpsc;
     use std::time::Duration;
@@ -840,7 +865,9 @@ fn v3_noncommit_keeps_current_d_usable_then_establishment_refuses_stale_d_use() 
     };
     // The SDK fault hook interrupts the exact prepared operation at the owner boundary.
     let semantic_request = request("positive-noncommit");
-    let prepared = sdk.prepare_project_governance_establishment(&semantic_request).unwrap();
+    let prepared = sdk
+        .prepare_project_governance_establishment(&semantic_request)
+        .unwrap();
     let governance_locator = prepared.locator().clone();
     let interrupted = sdk.establish_project_governance_with_fault_for_testing(
         prepared,
@@ -852,7 +879,10 @@ fn v3_noncommit_keeps_current_d_usable_then_establishment_refuses_stale_d_use() 
     ));
     assert!(matches!(
         sdk.resolve_project_governance_request(&governance_locator),
-        ProjectGovernanceExecutionV1::NotCommitted { outcome: ProjectGovernanceNotCommittedV1::EstablishedFromDeferred(_), .. }
+        ProjectGovernanceExecutionV1::NotCommitted {
+            outcome: ProjectGovernanceNotCommittedV1::EstablishedFromDeferred(_),
+            ..
+        }
     ));
     sdk.resolve_current_local_initial_setup(&locator).unwrap();
     let envelope = sdk
@@ -867,7 +897,10 @@ fn v3_noncommit_keeps_current_d_usable_then_establishment_refuses_stale_d_use() 
         .unwrap();
     assert!(matches!(
         sdk.establish_project_governance(prepared),
-        ProjectGovernanceExecutionV1::Committed { outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_), .. }
+        ProjectGovernanceExecutionV1::Committed {
+            outcome: ProjectGovernanceCommittedV1::EstablishedFromDeferred(_),
+            ..
+        }
     ));
     let refusal = sdk
         .resolve_current_local_initial_setup(&locator)
@@ -875,7 +908,9 @@ fn v3_noncommit_keeps_current_d_usable_then_establishment_refuses_stale_d_use() 
     assert_eq!(refusal.code, "unsupported_governance_basis");
     assert!(matches!(
         refusal.observed_governance_basis,
-        Some(CurrentProjectGovernanceV1::Established { origin: EstablishedGovernanceOriginV1::FromDeferred { .. } })
+        Some(CurrentProjectGovernanceV1::Established {
+            origin: EstablishedGovernanceOriginV1::FromDeferred { .. }
+        })
     ));
     assert!(envelope.authorize_validation("unit_closeout").is_err());
     let replay = sdk.resume_local_initial_setup_request(&locator).unwrap();
@@ -891,9 +926,14 @@ fn relation_substitution_after_v3_refuses_before_any_terms_intent() {
     let sdk = HandbookSdkV1::open(root.path());
     let request = supplied_request();
     let deferral = sdk
-        .prepare_initial_project_governance(&InitialProjectGovernanceV1::Deferred(request.deferral.clone()))
+        .prepare_initial_project_governance(&InitialProjectGovernanceV1::Deferred(
+            request.deferral.clone(),
+        ))
         .unwrap();
-    let ProjectGovernanceLocatorV1::InitializeDeferred(original_deferral) = deferral.locator() else { panic!("expected D locator") };
+    let ProjectGovernanceLocatorV1::InitializeDeferred(original_deferral) = deferral.locator()
+    else {
+        panic!("expected D locator")
+    };
     let native_deferral: handbook_contracts::project_admission_governance::DeferralRequestLocatorV2 = serde_json::from_value(serde_json::to_value(original_deferral).unwrap()).unwrap();
     let relation = native_deferral
         .prospective_deferred_basis()
@@ -931,7 +971,10 @@ fn relation_substitution_after_v3_refuses_before_any_terms_intent() {
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
     assert!(matches!(
         sdk.initialize_project_governance(deferral),
-        ProjectGovernanceExecutionV1::Committed { outcome: ProjectGovernanceCommittedV1::InitialDeferred(_), .. }
+        ProjectGovernanceExecutionV1::Committed {
+            outcome: ProjectGovernanceCommittedV1::InitialDeferred(_),
+            ..
+        }
     ));
     assert_eq!(
         NativeLocalCharterServiceV1::establish(root.path(), charter).disposition,
@@ -979,11 +1022,23 @@ fn semantic_setup_locator_preserves_exact_original_native_transport_bytes() {
     }
     let root = tempdir().unwrap();
     let sdk = HandbookSdkV1::open(root.path());
-    let prepared = sdk.prepare_local_initial_setup(&supplied_request()).unwrap();
+    let prepared = sdk
+        .prepare_local_initial_setup(&supplied_request())
+        .unwrap();
     let locator = prepared.locator();
     let native = handbook_contracts::project_admission_governance::DeferralRequestLocatorV2::from_json_bytes(&locator.deferral.canonical_json_bytes().unwrap()).unwrap();
-    let old_shape = NativeSetupLocator { schema_id: locator.schema_id.clone(), schema_version: locator.schema_version.clone(), deferral: native, charter: locator.charter.clone(), terms: locator.terms.clone() };
-    let native_bytes = handbook_sdk::contract_membrane::canonical_json_bytes(&old_shape, &handbook_sdk::contract_membrane::ContractLimits::packet0()).unwrap();
+    let old_shape = NativeSetupLocator {
+        schema_id: locator.schema_id.clone(),
+        schema_version: locator.schema_version.clone(),
+        deferral: native,
+        charter: locator.charter.clone(),
+        terms: locator.terms.clone(),
+    };
+    let native_bytes = handbook_sdk::contract_membrane::canonical_json_bytes(
+        &old_shape,
+        &handbook_sdk::contract_membrane::ContractLimits::packet0(),
+    )
+    .unwrap();
     assert_eq!(locator.canonical_json_bytes().unwrap(), native_bytes);
     let restored = LocalInitialSetupLocatorV1::from_json_bytes(&native_bytes).unwrap();
     assert_eq!(restored.canonical_json_bytes().unwrap(), native_bytes);

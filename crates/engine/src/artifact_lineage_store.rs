@@ -6817,6 +6817,7 @@ fn native_metadata_subjects(
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+        let _ = path; // The path is needed only by the Windows handle observation.
         let entries = Vec::<Value>::new();
         let entries_digest = sha256_prefixed(&canonical_json(&json!(entries))?);
         let platform_observation = json!({

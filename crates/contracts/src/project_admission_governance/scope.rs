@@ -23,6 +23,10 @@ pub enum ProjectAdmissionBindingV2 {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "retain the versioned admission scope basis variants"
+)]
 pub enum ProjectAdmissionScopeBasisV2 {
     Established(ActiveGovernanceBasisV1),
     Deferred(DeferredGovernanceBasisV2),
@@ -50,6 +54,13 @@ impl ProjectAdmissionBindingV2 {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "retain the versioned admission scope resolver used by unit tests"
+    )
+)]
 pub(crate) fn resolve_project_admission_scope(
     root: impl AsRef<Path>,
     project: &ProjectAdmissionBindingV2,

@@ -13,19 +13,31 @@ struct ListingHookGuardV1 {
     _not_send: PhantomData<Rc<()>>,
 }
 impl Drop for ListingHookGuardV1 {
-    fn drop(&mut self) { SOURCE_LISTING_HOOK_V1.with(|slot| { slot.replace(self.previous.take()); }); }
+    fn drop(&mut self) {
+        SOURCE_LISTING_HOOK_V1.with(|slot| {
+            slot.replace(self.previous.take());
+        });
+    }
 }
 fn install_source_listing_hook_v1(hook: impl FnOnce() + 'static) -> ListingHookGuardV1 {
     let previous = SOURCE_LISTING_HOOK_V1.with(|slot| slot.replace(Some(Box::new(hook))));
-    ListingHookGuardV1 { previous, _not_send: PhantomData }
+    ListingHookGuardV1 {
+        previous,
+        _not_send: PhantomData,
+    }
 }
 pub(super) fn after_source_listing_v1() {
     let hook = SOURCE_LISTING_HOOK_V1.with(|slot| slot.borrow_mut().take());
-    if let Some(hook) = hook { hook(); }
+    if let Some(hook) = hook {
+        hook();
+    }
 }
 struct WatchedListingChildV1(std::process::Child);
 impl Drop for WatchedListingChildV1 {
-    fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 #[test]
@@ -34,11 +46,16 @@ fn listing_post_observation_mutation_is_refused() {
     if let Some(root) = std::env::var_os(ROOT) {
         let root = PathBuf::from(root);
         let bytes = b"source-unit-member";
-        let admission = RepositoryNativeManifestAdmissionV1 { members: vec![RepositoryNativeManifestMemberV1 {
-            path: format!(".handbook/state/dock/local-evaluation-v1/packages/{}/bin/validator", "0".repeat(64)),
-            length: bytes.len() as u64,
-            sha256: Sha256::digest(bytes).into(),
-        }] };
+        let admission = RepositoryNativeManifestAdmissionV1 {
+            members: vec![RepositoryNativeManifestMemberV1 {
+                path: format!(
+                    ".handbook/state/dock/local-evaluation-v1/packages/{}/bin/validator",
+                    "0".repeat(64)
+                ),
+                length: bytes.len() as u64,
+                sha256: Sha256::digest(bytes).into(),
+            }],
+        };
         let source = open_production_source_root_v1(&root).unwrap();
         let fired = Rc::new(Cell::new(false));
         let fired_in_hook = Rc::clone(&fired);
@@ -47,11 +64,19 @@ fn listing_post_observation_mutation_is_refused() {
             fs::write(extra, b"appeared-after-listing").unwrap();
             fired_in_hook.set(true);
         });
-        assert!(source.retain_production_source_inventory_v1(&admission).is_err());
-        assert!(fired.get(), "the post-list/pre-witness window was exercised");
+        assert!(source
+            .retain_production_source_inventory_v1(&admission)
+            .is_err());
+        assert!(
+            fired.get(),
+            "the post-list/pre-witness window was exercised"
+        );
         return;
     }
-    let fixture = tempfile::Builder::new().prefix("task19-listing-race-").tempdir().unwrap();
+    let fixture = tempfile::Builder::new()
+        .prefix("task19-listing-race-")
+        .tempdir()
+        .unwrap();
     let bundle = fixture.path().join("bundle");
     fs::create_dir_all(bundle.join("bin")).unwrap();
     fs::write(bundle.join("bin/validator"), b"source-unit-member").unwrap();
@@ -66,10 +91,16 @@ fn listing_post_observation_mutation_is_refused() {
             assert!(status.success(), "listing child failed: {status}");
             break;
         }
-        assert!(Instant::now() < deadline, "listing test child exceeded its watchdog");
+        assert!(
+            Instant::now() < deadline,
+            "listing test child exceeded its watchdog"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(fs::read(bundle.join("after-list-extra")).unwrap(), b"appeared-after-listing");
+    assert_eq!(
+        fs::read(bundle.join("after-list-extra")).unwrap(),
+        b"appeared-after-listing"
+    );
 }
 
 #[test]

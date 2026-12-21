@@ -1,8 +1,7 @@
 //! Explicit local-check successor terms and lifetime-sealed owner actions.
 //! Portable records carry history; they cannot recreate current permission.
 use super::*;
-use crate::repository_durability::{RepositoryDirectoryEntryKindV1, RetainedRepositoryTreeGuardV1};
-use std::collections::VecDeque;
+use crate::repository_durability::RetainedRepositoryTreeGuardV1;
 
 pub const LOCAL_CHECK_RULE_V1: &str = "handbook.operating.local-check@1.0.0";
 pub const LOCAL_CHECK_ROOT_V1: &str = ".handbook/local-operating/local-check-v1";
@@ -528,12 +527,21 @@ impl NativeLocalCheckAuthorityV1 {
             claim: crate::RepositoryInitializationClaimV1,
             retained_lock_fingerprint: String,
         }
-        let record: ClaimRecord = decode(&found(root, crate::REPOSITORY_INITIALIZATION_CLAIM_PATH_V1)?)?;
+        let record: ClaimRecord = decode(&found(
+            root,
+            crate::REPOSITORY_INITIALIZATION_CLAIM_PATH_V1,
+        )?)?;
         if record.schema_id != "handbook.repository-initialization-claim-record"
             || record.schema_version != "1.0"
-            || record.retained_lock_fingerprint != root.initialization_lock_physical_fingerprint_v1().map_err(fs_error)?
+            || record.retained_lock_fingerprint
+                != root
+                    .initialization_lock_physical_fingerprint_v1()
+                    .map_err(fs_error)?
         {
-            return Err(refuse("governance_capture", "Exact initialization claim and retained lock required"));
+            return Err(refuse(
+                "governance_capture",
+                "Exact initialization claim and retained lock required",
+            ));
         }
         let (_, relation, identity) = capture_governance_current_guarded(&guard, &record.claim)?;
         let basis = LocalCheckCurrentBasisV1 {
@@ -541,7 +549,10 @@ impl NativeLocalCheckAuthorityV1 {
             governance_tree_fingerprint: identity,
         };
         if DefinitionFingerprint::from_bytes(&relation).as_str() != basis.relation_fingerprint {
-            return Err(refuse("governance_currentness", "Exact current relation required"));
+            return Err(refuse(
+                "governance_currentness",
+                "Exact current relation required",
+            ));
         }
         tree.validate().map_err(fs_error)?;
         guard.validate().map_err(fs_error)?;
@@ -1035,9 +1046,13 @@ fn require_basis(
 ) -> Result<(), LocalAuthorityRefusalV1> {
     check_fingerprint(&basis.relation_fingerprint)?;
     check_fingerprint(&basis.governance_tree_fingerprint)?;
-    let (_, relation, identity) = guard.governance.get_or_init(|| {
-        capture_governance_current_guarded(&guard.initialization, &guard.governance_claim)
-    }).as_ref().map_err(Clone::clone)?;
+    let (_, relation, identity) = guard
+        .governance
+        .get_or_init(|| {
+            capture_governance_current_guarded(&guard.initialization, &guard.governance_claim)
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
     if DefinitionFingerprint::from_bytes(relation).as_str() != basis.relation_fingerprint
         || identity != &basis.governance_tree_fingerprint
     {
@@ -1272,27 +1287,48 @@ pub(super) fn validate_captured_governance(
     claim: &crate::RepositoryInitializationClaimV1,
 ) -> Result<Vec<u8>, LocalAuthorityRefusalV1> {
     fn bad() -> LocalAuthorityRefusalV1 {
-        refuse("governance_capture", "Exact selected governance and original evidence required")
+        refuse(
+            "governance_capture",
+            "Exact selected governance and original evidence required",
+        )
     }
-    fn object<'a>(value: &'a serde_json::Value, keys: &[&str]) -> Result<&'a serde_json::Map<String, serde_json::Value>, LocalAuthorityRefusalV1> {
+    fn object<'a>(
+        value: &'a serde_json::Value,
+        keys: &[&str],
+    ) -> Result<&'a serde_json::Map<String, serde_json::Value>, LocalAuthorityRefusalV1> {
         let object = value.as_object().ok_or_else(bad)?;
         if object.len() != keys.len() || keys.iter().any(|key| !object.contains_key(*key)) {
             return Err(bad());
         }
         Ok(object)
     }
-    fn field_bytes(value: &serde_json::Value, key: &str) -> Result<Vec<u8>, LocalAuthorityRefusalV1> {
+    fn field_bytes(
+        value: &serde_json::Value,
+        key: &str,
+    ) -> Result<Vec<u8>, LocalAuthorityRefusalV1> {
         serde_json::from_value(value.get(key).cloned().ok_or_else(bad)?).map_err(codec)
     }
-    fn field_str<'a>(value: &'a serde_json::Value, key: &str) -> Result<&'a str, LocalAuthorityRefusalV1> {
-        value.get(key).and_then(serde_json::Value::as_str).ok_or_else(bad)
+    fn field_str<'a>(
+        value: &'a serde_json::Value,
+        key: &str,
+    ) -> Result<&'a str, LocalAuthorityRefusalV1> {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(bad)
     }
     fn exact(raw: &[u8]) -> Result<serde_json::Value, LocalAuthorityRefusalV1> {
         let value: serde_json::Value = decode(raw)?;
-        if encode(&value)? != raw { return Err(bad()); }
+        if encode(&value)? != raw {
+            return Err(bad());
+        }
         Ok(value)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Validate each retained authority input against the original transition"
+    )]
     fn validate_transition(
         original_text: &str,
         native: &serde_json::Value,
@@ -1305,12 +1341,31 @@ pub(super) fn validate_captured_governance(
     ) -> Result<Vec<u8>, LocalAuthorityRefusalV1> {
         let original_bytes = original_text.as_bytes();
         let original = exact(original_bytes)?;
-        object(&original, &["schema","id","operation","request_key","claim_fingerprint","store",
-            "locator","outcome","noncommit","terminal","relation","predecessor","facts"])?;
+        object(
+            &original,
+            &[
+                "schema",
+                "id",
+                "operation",
+                "request_key",
+                "claim_fingerprint",
+                "store",
+                "locator",
+                "outcome",
+                "noncommit",
+                "terminal",
+                "relation",
+                "predecessor",
+                "facts",
+            ],
+        )?;
         let id = field_str(&original, "id")?;
         let request_key = field_str(&original, "request_key")?;
         let store = field_str(&original, "store")?;
-        let expected_id = fingerprint("handbook.s06-request-key@1", &("deferred-g", claim.claim_fingerprint(), request_key))?;
+        let expected_id = fingerprint(
+            "handbook.s06-request-key@1",
+            &("deferred-g", claim.claim_fingerprint(), request_key),
+        )?;
         if field_str(&original, "schema")? != "handbook.project-governance-storage@1"
             || field_str(&original, "operation")? != "deferred-g"
             || field_str(&original, "claim_fingerprint")? != claim.claim_fingerprint()
@@ -1323,7 +1378,9 @@ pub(super) fn validate_captured_governance(
             || current.get("relation") != original.get("relation")
             || current.get("predecessor") != original.get("predecessor")
             || field_bytes(&original, "predecessor")? != deferred_bytes
-        { return Err(bad()); }
+        {
+            return Err(bad());
+        }
         let locator_bytes = field_bytes(&original, "locator")?;
         let outcome_bytes = field_bytes(&original, "outcome")?;
         let relation_bytes = field_bytes(&original, "relation")?;
@@ -1331,195 +1388,471 @@ pub(super) fn validate_captured_governance(
         let locator = exact(&locator_bytes)?;
         let outcome = exact(&outcome_bytes)?;
         let relation = exact(&relation_bytes)?;
-        object(&locator, &["request","request_fingerprint"])?;
-        object(&outcome, &["locator","validated","validation_confirmed","advisory_permission_accepted",
-            "activation_committed","validation_fingerprint","advisory_permission_fingerprint","outcome_fingerprint"])?;
-        object(&relation, &["locator","project","scope","predecessor","configuration","configuration_fingerprint",
-            "replacement_basis","establishment_rule","owner_rule","request_fingerprint","outcome_fingerprint","relation_fingerprint"])?;
+        object(&locator, &["request", "request_fingerprint"])?;
+        object(
+            &outcome,
+            &[
+                "locator",
+                "validated",
+                "validation_confirmed",
+                "advisory_permission_accepted",
+                "activation_committed",
+                "validation_fingerprint",
+                "advisory_permission_fingerprint",
+                "outcome_fingerprint",
+            ],
+        )?;
+        object(
+            &relation,
+            &[
+                "locator",
+                "project",
+                "scope",
+                "predecessor",
+                "configuration",
+                "configuration_fingerprint",
+                "replacement_basis",
+                "establishment_rule",
+                "owner_rule",
+                "request_fingerprint",
+                "outcome_fingerprint",
+                "relation_fingerprint",
+            ],
+        )?;
         let request = locator.get("request").ok_or_else(bad)?;
         let validated = outcome.get("validated").ok_or_else(bad)?;
-        object(request, &["project","scope","expected_deferred","configuration","replacement_basis","instruction","request_key"])?;
-        object(validated, &["input","configuration_fingerprint","instruction_fingerprint","establishment_rule","owner_rule"])?;
+        object(
+            request,
+            &[
+                "project",
+                "scope",
+                "expected_deferred",
+                "configuration",
+                "replacement_basis",
+                "instruction",
+                "request_key",
+            ],
+        )?;
+        object(
+            validated,
+            &[
+                "input",
+                "configuration_fingerprint",
+                "instruction_fingerprint",
+                "establishment_rule",
+                "owner_rule",
+            ],
+        )?;
         let instruction = request.get("instruction").ok_or_else(bad)?;
-        object(instruction, &["mode","human_approval_asserted","approved_content_fingerprint","text",
-            "asserted_principal","asserted_agent","asserted_delegation"])?;
+        object(
+            instruction,
+            &[
+                "mode",
+                "human_approval_asserted",
+                "approved_content_fingerprint",
+                "text",
+                "asserted_principal",
+                "asserted_agent",
+                "asserted_delegation",
+            ],
+        )?;
         let expected_deferred = request.get("expected_deferred").ok_or_else(bad)?;
-        object(expected_deferred, &["outcome_fingerprint","relation_fingerprint"])?;
+        object(
+            expected_deferred,
+            &["outcome_fingerprint", "relation_fingerprint"],
+        )?;
         let configuration = request.get("configuration").ok_or_else(bad)?;
-        object(configuration, &["owner","name","version","bindings"])?;
-        let bindings = configuration.get("bindings").and_then(serde_json::Value::as_array).ok_or_else(bad)?;
-        if bindings.len() != 1 { return Err(bad()); }
+        object(configuration, &["owner", "name", "version", "bindings"])?;
+        let bindings = configuration
+            .get("bindings")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(bad)?;
+        if bindings.len() != 1 {
+            return Err(bad());
+        }
         let binding = &bindings[0];
-        object(binding, &["owner","rule_name","rule_version","candidate_kind","max_observation_age_seconds",
-            "require_exact_source_revision","future_skew_seconds","required_authored_sources","approval_sources","exception_sources"])?;
+        object(
+            binding,
+            &[
+                "owner",
+                "rule_name",
+                "rule_version",
+                "candidate_kind",
+                "max_observation_age_seconds",
+                "require_exact_source_revision",
+                "future_skew_seconds",
+                "required_authored_sources",
+                "approval_sources",
+                "exception_sources",
+            ],
+        )?;
         let replacement = request.get("replacement_basis").ok_or_else(bad)?;
         let fixed_replacement = serde_json::json!({"mode":"standalone_local_advisory",
             "explicit_local_instruction_required":true,"same_project_and_scope_only":true,"preserve_fixed_constraints":true,
             "require_exact_predecessor":true,"require_confirmed_cutover":true,"terms_immutable":true});
-        let valid_text = |v: &serde_json::Value| v.as_str().is_some_and(|t|
-            !t.trim().is_empty() && t.len() <= 4096 && !t.contains('\0'));
-        let age = binding.get("max_observation_age_seconds").and_then(serde_json::Value::as_u64).ok_or_else(bad)?;
+        let valid_text = |v: &serde_json::Value| {
+            v.as_str()
+                .is_some_and(|t| !t.trim().is_empty() && t.len() <= 4096 && !t.contains('\0'))
+        };
+        let age = binding
+            .get("max_observation_age_seconds")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(bad)?;
         if request.get("project") != deferred.get("project")
-            || request.get("scope").and_then(serde_json::Value::as_str) != Some("contracts.evidence-freshness-policy/root")
+            || request.get("scope").and_then(serde_json::Value::as_str)
+                != Some("contracts.evidence-freshness-policy/root")
             || expected_deferred.get("outcome_fingerprint") != deferred.get("outcome_fingerprint")
             || expected_deferred.get("relation_fingerprint") != deferred.get("relation_fingerprint")
-            || request.get("request_key").and_then(serde_json::Value::as_str) != Some(request_key)
-            || request_key.is_empty() || request_key.len() > 128
-            || !request_key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'-'|b'_'|b'.'))
-            || configuration.get("owner").and_then(serde_json::Value::as_str) != Some("handbook-contracts")
-            || configuration.get("name").and_then(serde_json::Value::as_str) != Some("project.admission.freshness")
-            || configuration.get("version").and_then(serde_json::Value::as_str) != Some("1.0.0")
-            || binding.get("owner").and_then(serde_json::Value::as_str) != Some("handbook-contracts")
-            || binding.get("rule_name").and_then(serde_json::Value::as_str) != Some("handbook.contracts.freshness-policy-admission")
-            || binding.get("rule_version").and_then(serde_json::Value::as_str) != Some("1.0.0")
-            || binding.get("candidate_kind").and_then(serde_json::Value::as_str) != Some("EvidenceFreshnessPolicyV1")
-            || age == 0 || age > 9_007_199_254_740_991
+            || request
+                .get("request_key")
+                .and_then(serde_json::Value::as_str)
+                != Some(request_key)
+            || request_key.is_empty()
+            || request_key.len() > 128
+            || !request_key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            || configuration
+                .get("owner")
+                .and_then(serde_json::Value::as_str)
+                != Some("handbook-contracts")
+            || configuration
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                != Some("project.admission.freshness")
+            || configuration
+                .get("version")
+                .and_then(serde_json::Value::as_str)
+                != Some("1.0.0")
+            || binding.get("owner").and_then(serde_json::Value::as_str)
+                != Some("handbook-contracts")
+            || binding.get("rule_name").and_then(serde_json::Value::as_str)
+                != Some("handbook.contracts.freshness-policy-admission")
+            || binding
+                .get("rule_version")
+                .and_then(serde_json::Value::as_str)
+                != Some("1.0.0")
+            || binding
+                .get("candidate_kind")
+                .and_then(serde_json::Value::as_str)
+                != Some("EvidenceFreshnessPolicyV1")
+            || age == 0
+            || age > 9_007_199_254_740_991
             || binding.get("require_exact_source_revision") != Some(&serde_json::Value::Bool(true))
-            || binding.get("future_skew_seconds").and_then(serde_json::Value::as_u64) != Some(0)
-            || ["required_authored_sources","approval_sources","exception_sources"].iter()
-                .any(|key| binding.get(*key).and_then(serde_json::Value::as_array).is_none_or(|v| !v.is_empty()))
+            || binding
+                .get("future_skew_seconds")
+                .and_then(serde_json::Value::as_u64)
+                != Some(0)
+            || [
+                "required_authored_sources",
+                "approval_sources",
+                "exception_sources",
+            ]
+            .iter()
+            .any(|key| {
+                binding
+                    .get(*key)
+                    .and_then(serde_json::Value::as_array)
+                    .is_none_or(|v| !v.is_empty())
+            })
             || replacement != &fixed_replacement
-            || instruction.get("mode").and_then(serde_json::Value::as_str) != Some("standalone_local_advisory")
+            || instruction.get("mode").and_then(serde_json::Value::as_str)
+                != Some("standalone_local_advisory")
             || instruction.get("human_approval_asserted") != Some(&serde_json::Value::Bool(true))
             || instruction.get("text").is_none_or(|v| !valid_text(v))
-            || ["asserted_principal","asserted_agent","asserted_delegation"].iter()
-                .any(|key| instruction.get(*key).is_none_or(|v| !v.is_null() && !valid_text(v)))
+            || [
+                "asserted_principal",
+                "asserted_agent",
+                "asserted_delegation",
+            ]
+            .iter()
+            .any(|key| {
+                instruction
+                    .get(*key)
+                    .is_none_or(|v| !v.is_null() && !valid_text(v))
+            })
             || validated.get("input") != Some(request)
             || outcome.get("locator") != Some(&locator)
-            || ["validation_confirmed","advisory_permission_accepted","activation_committed"].iter()
-                .any(|key| outcome.get(*key) != Some(&serde_json::Value::Bool(true)))
-        { return Err(bad()); }
+            || [
+                "validation_confirmed",
+                "advisory_permission_accepted",
+                "activation_committed",
+            ]
+            .iter()
+            .any(|key| outcome.get(*key) != Some(&serde_json::Value::Bool(true)))
+        {
+            return Err(bad());
+        }
 
         let owner_constraints = serde_json::json!([
             "caller_supplied_max_observation_age_seconds_1_through_9007199254740991",
             "candidate_max_observation_age_seconds_not_exceed_configured_ceiling",
-            "require_exact_source_revision_true","future_skew_seconds_zero","exact_single_binding",
-            "exact_empty_governance_source_population"]);
+            "require_exact_source_revision_true",
+            "future_skew_seconds_zero",
+            "exact_single_binding",
+            "exact_empty_governance_source_population"
+        ]);
         let owner_content = serde_json::json!({"owner":"handbook-contracts",
             "name":"handbook.contracts.freshness-policy-admission","version":"1.0.0",
             "candidate_kind":"EvidenceFreshnessPolicyV1",
             "candidate_schema_ref":"handbook.contract-evidence-freshness-policy@1.0.0",
             "required_authored_sources":[],"approval_sources":[],"exception_sources":[],"constraints":owner_constraints});
-        let owner_fp = fingerprint("handbook.project-admission-governance.shipped-rule@1.0.0", &owner_content)?;
+        let owner_fp = fingerprint(
+            "handbook.project-admission-governance.shipped-rule@1.0.0",
+            &owner_content,
+        )?;
         let owner_binding = serde_json::json!({"ref":"handbook.contracts.freshness-policy-admission@1.0.0","fingerprint":owner_fp});
         let mut owner_rule = owner_content.clone();
-        owner_rule.as_object_mut().ok_or_else(bad)?.insert("binding".into(), owner_binding.clone());
+        owner_rule
+            .as_object_mut()
+            .ok_or_else(bad)?
+            .insert("binding".into(), owner_binding.clone());
         let original_binding = original_rule.get("binding").ok_or_else(bad)?;
         let mut constraints = vec![
             "positive_exact_current_deferred_never_established_lifecycle",
             "same_physical_project_identity_registration_and_scope",
             "preserve_original_deferred_request_claim_receipt_and_consumed_initial_choice",
             "new_exact_human_approved_configuration_and_immutable_terms",
-            "explicit_standalone_local_advisory_instruction","immutable_configuration_content_and_exact_supported_owner_rule",
-            "preserve_fixed_owner_conformance_floors","separate_validation_accepted_permission_and_commit",
+            "explicit_standalone_local_advisory_instruction",
+            "immutable_configuration_content_and_exact_supported_owner_rule",
+            "preserve_fixed_owner_conformance_floors",
+            "separate_validation_accepted_permission_and_commit",
             "single_durable_decision_exact_predecessor_and_confirmed_cutover",
             "complete_linked_request_history_and_verified_predecision_noncommit",
-            "decided_recovery_finishes_only_original_governance","historical_replay_never_restores_or_repairs_current_relation",
-            "unsupported_inventory_and_uncertain_history_refuse_fresh_attempts","no_circular_candidate_authority",
-            "no_scope_to_qualification_evaluation_or_action_authority"
-        ].into_iter().map(str::to_owned).collect::<Vec<_>>();
-        constraints.push(format!("original_establishment_rule:{}:{}", field_str(original_binding,"ref")?,field_str(original_binding,"fingerprint")?));
+            "decided_recovery_finishes_only_original_governance",
+            "historical_replay_never_restores_or_repairs_current_relation",
+            "unsupported_inventory_and_uncertain_history_refuse_fresh_attempts",
+            "no_circular_candidate_authority",
+            "no_scope_to_qualification_evaluation_or_action_authority",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+        constraints.push(format!(
+            "original_establishment_rule:{}:{}",
+            field_str(original_binding, "ref")?,
+            field_str(original_binding, "fingerprint")?
+        ));
         let content = serde_json::json!({"owner":"handbook","name":"handbook.admission-establishment.standalone",
             "version":"3.0.0","candidate_kind":null,"candidate_schema_ref":null,"required_authored_sources":[],
             "approval_sources":[],"exception_sources":[],"constraints":constraints,"original_establishment_rule":original_binding});
-        let rule_fp = fingerprint("handbook.project-admission-governance.shipped-rule@3.0.0", &content)?;
+        let rule_fp = fingerprint(
+            "handbook.project-admission-governance.shipped-rule@3.0.0",
+            &content,
+        )?;
         let rule_binding = serde_json::json!({"ref":"handbook.admission-establishment.standalone@3.0.0","fingerprint":rule_fp});
         let mut rule = content.clone();
-        rule.as_object_mut().ok_or_else(bad)?.remove("original_establishment_rule");
-        rule.as_object_mut().ok_or_else(bad)?.insert("binding".into(),rule_binding.clone());
-        let configuration_fp = fingerprint("handbook.project-admission-governance.configuration@1.0.0", configuration)?;
-        let instruction_fp = fingerprint("handbook.project-admission-governance.local-advisory-instruction@3.0.0", instruction)?;
-        let approved = fingerprint("handbook.project-admission-governance.approved-content@3.0.0",
+        rule.as_object_mut()
+            .ok_or_else(bad)?
+            .remove("original_establishment_rule");
+        rule.as_object_mut()
+            .ok_or_else(bad)?
+            .insert("binding".into(), rule_binding.clone());
+        let configuration_fp = fingerprint(
+            "handbook.project-admission-governance.configuration@1.0.0",
+            configuration,
+        )?;
+        let instruction_fp = fingerprint(
+            "handbook.project-admission-governance.local-advisory-instruction@3.0.0",
+            instruction,
+        )?;
+        let approved = fingerprint(
+            "handbook.project-admission-governance.approved-content@3.0.0",
             &serde_json::json!({"project":request.get("project"),"scope":request.get("scope"),
                 "expected_deferred":expected_deferred,"configuration":configuration,"replacement_basis":replacement,
-                "establishment_rule":rule_binding,"owner_rule":owner_binding}))?;
-        let request_fp = fingerprint("handbook.project-admission-governance.request@3.0.0",
-            &serde_json::json!({"request":request,"establishment_rule":rule_binding,"owner_rule":owner_binding}))?;
-        let validation_fp = fingerprint("handbook.admission-governance-validation@3.0.0",
-            &serde_json::json!([locator,validated,"exact_owner_conformance_confirmed"]))?;
-        let permission_fp = fingerprint("handbook.admission-governance-advisory-permission@3.0.0",
-            &serde_json::json!([locator,instruction_fp,rule_binding,"accepted_standalone_local_advisory_assertion"]))?;
-        let outcome_fp = fingerprint("handbook.admission-governance-outcome@3.0.0",
-            &serde_json::json!([locator,validated,validation_fp,permission_fp,"validation_confirmed",
-                "local_advisory_permission_accepted","first_establishment_committed"]))?;
-        let relation_fp = fingerprint("handbook.admission-governance-current-relation@3.0.0",
-            &serde_json::json!([locator,validated,outcome_fp,"established_from_exact_deferred"]))?;
-        if validated.get("establishment_rule") != Some(&rule) || validated.get("owner_rule") != Some(&owner_rule)
-            || field_str(validated,"configuration_fingerprint")? != configuration_fp
-            || field_str(validated,"instruction_fingerprint")? != instruction_fp
-            || field_str(instruction,"approved_content_fingerprint")? != approved
-            || field_str(&locator,"request_fingerprint")? != request_fp
-            || field_str(&outcome,"validation_fingerprint")? != validation_fp
-            || field_str(&outcome,"advisory_permission_fingerprint")? != permission_fp
-            || field_str(&outcome,"outcome_fingerprint")? != outcome_fp
-            || relation.get("locator") != Some(&locator) || relation.get("project") != request.get("project")
-            || relation.get("scope") != request.get("scope") || relation.get("predecessor") != Some(expected_deferred)
-            || relation.get("configuration") != Some(configuration) || relation.get("replacement_basis") != Some(replacement)
-            || relation.get("establishment_rule") != Some(&rule) || relation.get("owner_rule") != Some(&owner_rule)
-            || field_str(&relation,"configuration_fingerprint")? != configuration_fp
-            || field_str(&relation,"request_fingerprint")? != request_fp
-            || field_str(&relation,"outcome_fingerprint")? != outcome_fp
-            || field_str(&relation,"relation_fingerprint")? != relation_fp
-        { return Err(bad()); }
+                "establishment_rule":rule_binding,"owner_rule":owner_binding}),
+        )?;
+        let request_fp = fingerprint(
+            "handbook.project-admission-governance.request@3.0.0",
+            &serde_json::json!({"request":request,"establishment_rule":rule_binding,"owner_rule":owner_binding}),
+        )?;
+        let validation_fp = fingerprint(
+            "handbook.admission-governance-validation@3.0.0",
+            &serde_json::json!([locator, validated, "exact_owner_conformance_confirmed"]),
+        )?;
+        let permission_fp = fingerprint(
+            "handbook.admission-governance-advisory-permission@3.0.0",
+            &serde_json::json!([
+                locator,
+                instruction_fp,
+                rule_binding,
+                "accepted_standalone_local_advisory_assertion"
+            ]),
+        )?;
+        let outcome_fp = fingerprint(
+            "handbook.admission-governance-outcome@3.0.0",
+            &serde_json::json!([
+                locator,
+                validated,
+                validation_fp,
+                permission_fp,
+                "validation_confirmed",
+                "local_advisory_permission_accepted",
+                "first_establishment_committed"
+            ]),
+        )?;
+        let relation_fp = fingerprint(
+            "handbook.admission-governance-current-relation@3.0.0",
+            &serde_json::json!([
+                locator,
+                validated,
+                outcome_fp,
+                "established_from_exact_deferred"
+            ]),
+        )?;
+        if validated.get("establishment_rule") != Some(&rule)
+            || validated.get("owner_rule") != Some(&owner_rule)
+            || field_str(validated, "configuration_fingerprint")? != configuration_fp
+            || field_str(validated, "instruction_fingerprint")? != instruction_fp
+            || field_str(instruction, "approved_content_fingerprint")? != approved
+            || field_str(&locator, "request_fingerprint")? != request_fp
+            || field_str(&outcome, "validation_fingerprint")? != validation_fp
+            || field_str(&outcome, "advisory_permission_fingerprint")? != permission_fp
+            || field_str(&outcome, "outcome_fingerprint")? != outcome_fp
+            || relation.get("locator") != Some(&locator)
+            || relation.get("project") != request.get("project")
+            || relation.get("scope") != request.get("scope")
+            || relation.get("predecessor") != Some(expected_deferred)
+            || relation.get("configuration") != Some(configuration)
+            || relation.get("replacement_basis") != Some(replacement)
+            || relation.get("establishment_rule") != Some(&rule)
+            || relation.get("owner_rule") != Some(&owner_rule)
+            || field_str(&relation, "configuration_fingerprint")? != configuration_fp
+            || field_str(&relation, "request_fingerprint")? != request_fp
+            || field_str(&relation, "outcome_fingerprint")? != outcome_fp
+            || field_str(&relation, "relation_fingerprint")? != relation_fp
+        {
+            return Err(bad());
+        }
         let staged = vec![
-            encode(&(&rule,&owner_rule))?, encode(&(configuration,&configuration_fp))?,
-            encode(&(instruction,&instruction_fp))?, encode(replacement)?, outcome_bytes.clone(),
-            encode(&(request.get("project").ok_or_else(bad)?,request.get("scope").ok_or_else(bad)?,
-                expected_deferred,&relation_fp))?, relation_bytes.clone(),
+            encode(&(&rule, &owner_rule))?,
+            encode(&(configuration, &configuration_fp))?,
+            encode(&(instruction, &instruction_fp))?,
+            encode(replacement)?,
+            outcome_bytes.clone(),
+            encode(&(
+                request.get("project").ok_or_else(bad)?,
+                request.get("scope").ok_or_else(bad)?,
+                expected_deferred,
+                &relation_fp,
+            ))?,
+            relation_bytes.clone(),
         ];
-        let stage_fp = staged.iter().map(|v| fingerprint("handbook.admission-stage-bytes@3.0.0",v))
-            .collect::<Result<Vec<_>,_>>()?;
-        let intent = encode(&("handbook.admission-establishment-intent.v3",&locator,stage_fp))?;
-        let decision = encode(&("handbook.admission-establishment-decision.v3",
-            fingerprint("handbook.admission-intent-bytes@3.0.0",&intent)?,expected_deferred))?;
-        let expected_terminal = encode(&("handbook.admission-establishment-terminal.v3",&outcome_fp,&relation_fp,
-            fingerprint("handbook.admission-decision-bytes@3.0.0",&decision)?))?;
+        let stage_fp = staged
+            .iter()
+            .map(|v| fingerprint("handbook.admission-stage-bytes@3.0.0", v))
+            .collect::<Result<Vec<_>, _>>()?;
+        let intent = encode(&(
+            "handbook.admission-establishment-intent.v3",
+            &locator,
+            stage_fp,
+        ))?;
+        let decision = encode(&(
+            "handbook.admission-establishment-decision.v3",
+            fingerprint("handbook.admission-intent-bytes@3.0.0", &intent)?,
+            expected_deferred,
+        ))?;
+        let expected_terminal = encode(&(
+            "handbook.admission-establishment-terminal.v3",
+            &outcome_fp,
+            &relation_fp,
+            fingerprint("handbook.admission-decision-bytes@3.0.0", &decision)?,
+        ))?;
         let condition = "verified_predecision_noncommit";
-        let noncommit = encode(&serde_json::json!({"locator":locator,"condition":condition,"activation_committed":false,
-            "outcome_fingerprint":fingerprint("handbook.admission-noncommit@3.0.0",&(&locator,condition))?}))?;
-        let facts: Vec<Vec<u8>> = serde_json::from_value(original.get("facts").cloned().ok_or_else(bad)?).map_err(codec)?;
-        if facts.len()!=9 || facts[..7]!=staged || facts[7]!=intent || facts[8]!=decision
-            || terminal!=expected_terminal || field_bytes(&original,"noncommit")?!=noncommit
-        { return Err(bad()); }
-        let reference: file_native::EvidenceReference = serde_json::from_value(native.get("reference").cloned().ok_or_else(bad)?).map_err(codec)?;
-        let observed: file_native::OriginalOutcome = serde_json::from_value(native.get("outcome").cloned().ok_or_else(bad)?).map_err(codec)?;
+        let noncommit = encode(
+            &serde_json::json!({"locator":locator,"condition":condition,"activation_committed":false,
+            "outcome_fingerprint":fingerprint("handbook.admission-noncommit@3.0.0",&(&locator,condition))?}),
+        )?;
+        let facts: Vec<Vec<u8>> =
+            serde_json::from_value(original.get("facts").cloned().ok_or_else(bad)?)
+                .map_err(codec)?;
+        if facts.len() != 9
+            || facts[..7] != staged
+            || facts[7] != intent
+            || facts[8] != decision
+            || terminal != expected_terminal
+            || field_bytes(&original, "noncommit")? != noncommit
+        {
+            return Err(bad());
+        }
+        let reference: file_native::EvidenceReference =
+            serde_json::from_value(native.get("reference").cloned().ok_or_else(bad)?)
+                .map_err(codec)?;
+        let observed: file_native::OriginalOutcome =
+            serde_json::from_value(native.get("outcome").cloned().ok_or_else(bad)?)
+                .map_err(codec)?;
         let metadata = native.get("evidence").ok_or_else(bad)?;
-        object(metadata, &["scope","binding","previous"])?;
+        object(metadata, &["scope", "binding", "previous"])?;
         let mut complete_evidence = metadata.clone();
         complete_evidence.as_object_mut().ok_or_else(bad)?.insert(
-            "payload".into(), serde_json::to_value(original_bytes).map_err(codec)?);
-        let evidence: file_native::RetainedEvidence = serde_json::from_value(complete_evidence).map_err(codec)?;
+            "payload".into(),
+            serde_json::to_value(original_bytes).map_err(codec)?,
+        );
+        let evidence: file_native::RetainedEvidence =
+            serde_json::from_value(complete_evidence).map_err(codec)?;
         let binding = &evidence.binding;
         let version = serde_json::to_value(&capture.version).map_err(codec)?;
-        let valid_token = |v: &str| v.len()==64 && v.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        let valid_token = |v: &str| {
+            v.len() == 64
+                && v.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
         let key = format!("governance/original/{id}");
-        if observed.disposition != file_native::OriginalDisposition::Selected || observed.value != outcome_bytes
-            || reference.key != key || binding.key != key || binding.fingerprint != reference.fingerprint
-            || binding.format != "file-native@1" || binding.namespace != "handbook.project-governance@1"
-            || binding.store != store || version.get("store").and_then(serde_json::Value::as_str) != Some(store)
-            || evidence.scope != claim.claim_fingerprint() || evidence.payload != original_bytes
-            || binding.expected != binding.predecessor || binding.expected.sequence == 0
-            || binding.candidate != binding.resolving || binding.candidate.store != store
-            || binding.candidate.sequence != binding.expected.sequence.checked_add(1).ok_or_else(bad)?
-            || observed.sequence != binding.candidate.sequence || capture.version.sequence < observed.sequence
-            || !valid_token(&binding.predecessor_token) || !valid_token(&binding.candidate.token)
+        if observed.disposition != file_native::OriginalDisposition::Selected
+            || observed.value != outcome_bytes
+            || reference.key != key
+            || binding.key != key
+            || binding.fingerprint != reference.fingerprint
+            || binding.format != "file-native@1"
+            || binding.namespace != "handbook.project-governance@1"
+            || binding.store != store
+            || version.get("store").and_then(serde_json::Value::as_str) != Some(store)
+            || evidence.scope != claim.claim_fingerprint()
+            || evidence.payload != original_bytes
+            || binding.expected != binding.predecessor
+            || binding.expected.sequence == 0
+            || binding.candidate != binding.resolving
+            || binding.candidate.store != store
+            || binding.candidate.sequence
+                != binding.expected.sequence.checked_add(1).ok_or_else(bad)?
+            || observed.sequence != binding.candidate.sequence
+            || capture.version.sequence < observed.sequence
+            || !valid_token(&binding.predecessor_token)
+            || !valid_token(&binding.candidate.token)
             || !valid_token(&reference.fingerprint)
-        { return Err(bad()); }
-        let mut tx = file_native::Transaction::new(binding.expected.clone(),&key,outcome_bytes);
-        tx.set_evidence(claim.claim_fingerprint(),original_bytes.to_vec()).map_err(codec)?;
-        tx.put("governance/root",capture.root.as_bytes().to_vec()).map_err(codec)?;
-        tx.put(format!("governance/request/{id}"),original_bytes.to_vec()).map_err(codec)?;
-        tx.put("governance/current/contracts.evidence-freshness-policy/root",capture.current.as_bytes().to_vec()).map_err(codec)?;
-        tx.put(format!("governance/history/{:016x}",binding.candidate.sequence),
-            encode(&(id,"deferred-g",&terminal))?).map_err(codec)?;
-        let tx_fp = DefinitionFingerprint::from_bytes(&serde_json::to_vec(&tx).map_err(codec)?).to_string();
-        if tx_fp.strip_prefix("sha256:") != Some(reference.fingerprint.as_str()) { return Err(bad()); }
+        {
+            return Err(bad());
+        }
+        let mut tx = file_native::Transaction::new(binding.expected.clone(), &key, outcome_bytes);
+        tx.set_evidence(claim.claim_fingerprint(), original_bytes.to_vec())
+            .map_err(codec)?;
+        tx.put("governance/root", capture.root.as_bytes().to_vec())
+            .map_err(codec)?;
+        tx.put(format!("governance/request/{id}"), original_bytes.to_vec())
+            .map_err(codec)?;
+        tx.put(
+            "governance/current/contracts.evidence-freshness-policy/root",
+            capture.current.as_bytes().to_vec(),
+        )
+        .map_err(codec)?;
+        tx.put(
+            format!("governance/history/{:016x}", binding.candidate.sequence),
+            encode(&(id, "deferred-g", &terminal))?,
+        )
+        .map_err(codec)?;
+        let tx_fp =
+            DefinitionFingerprint::from_bytes(&serde_json::to_vec(&tx).map_err(codec)?).to_string();
+        if tx_fp.strip_prefix("sha256:") != Some(reference.fingerprint.as_str()) {
+            return Err(bad());
+        }
         Ok(relation_bytes)
     }
     const SCHEMA: &str = "handbook.project-governance-storage@1";
     const SCOPE: &str = "contracts.evidence-freshness-policy/root";
     claim.validate().map_err(fs_error)?;
-    if &capture.claim != claim || claim.native_owner() != "handbook-contracts.admission-deferral@2.0.0" {
+    if &capture.claim != claim
+        || claim.native_owner() != "handbook-contracts.admission-deferral@2.0.0"
+    {
         return Err(bad());
     }
     use sha2::{Digest, Sha256};
@@ -1535,10 +1868,37 @@ pub(super) fn validate_captured_governance(
         return Err(bad());
     }
     let selected_current = exact(capture.current.as_bytes())?;
-    object(&selected_current, &["schema", "id", "operation", "claim_fingerprint", "store", "relation", "predecessor"])?;
+    object(
+        &selected_current,
+        &[
+            "schema",
+            "id",
+            "operation",
+            "claim_fingerprint",
+            "store",
+            "relation",
+            "predecessor",
+        ],
+    )?;
     let original = exact(capture.original.as_bytes())?;
-    object(&original, &["schema", "id", "operation", "request_key", "claim_fingerprint", "store",
-        "locator", "outcome", "noncommit", "terminal", "relation", "predecessor", "facts"])?;
+    object(
+        &original,
+        &[
+            "schema",
+            "id",
+            "operation",
+            "request_key",
+            "claim_fingerprint",
+            "store",
+            "locator",
+            "outcome",
+            "noncommit",
+            "terminal",
+            "relation",
+            "predecessor",
+            "facts",
+        ],
+    )?;
     let deferred_current = serde_json::json!({
         "schema": original.get("schema").ok_or_else(bad)?,
         "id": original.get("id").ok_or_else(bad)?,
@@ -1548,20 +1908,30 @@ pub(super) fn validate_captured_governance(
         "relation": original.get("relation").ok_or_else(bad)?,
         "predecessor": original.get("predecessor").ok_or_else(bad)?,
     });
-    let current = if capture.transition.is_some() { &deferred_current } else { &selected_current };
+    let current = if capture.transition.is_some() {
+        &deferred_current
+    } else {
+        &selected_current
+    };
     let id = field_str(&original, "id")?;
     let operation = field_str(&original, "operation")?;
     let store = field_str(&original, "store")?;
     let request_key = field_str(&original, "request_key")?;
     let version = serde_json::to_value(&capture.version).map_err(codec)?;
-    let expected_id = fingerprint("handbook.s06-request-key@1", &(operation, claim.claim_fingerprint(), request_key))?;
-    if field_str(&original, "schema")? != SCHEMA || field_str(&current, "schema")? != SCHEMA
-        || operation != "initial-d" || field_str(&current, "operation")? != operation
+    let expected_id = fingerprint(
+        "handbook.s06-request-key@1",
+        &(operation, claim.claim_fingerprint(), request_key),
+    )?;
+    if field_str(&original, "schema")? != SCHEMA
+        || field_str(current, "schema")? != SCHEMA
+        || operation != "initial-d"
+        || field_str(current, "operation")? != operation
         || expected_id.strip_prefix("sha256:") != Some(id)
-        || field_str(&current, "id")? != id
+        || field_str(current, "id")? != id
         || field_str(&original, "claim_fingerprint")? != claim.claim_fingerprint()
-        || field_str(&current, "claim_fingerprint")? != claim.claim_fingerprint()
-        || field_str(&current, "store")? != store || version.get("store").and_then(serde_json::Value::as_str) != Some(store)
+        || field_str(current, "claim_fingerprint")? != claim.claim_fingerprint()
+        || field_str(current, "store")? != store
+        || version.get("store").and_then(serde_json::Value::as_str) != Some(store)
         || original.get("predecessor") != Some(&serde_json::Value::Null)
         || current.get("predecessor") != Some(&serde_json::Value::Null)
         || current.get("relation") != original.get("relation")
@@ -1587,28 +1957,112 @@ pub(super) fn validate_captured_governance(
     {
         return Err(bad());
     }
-    object(&locator, &["project", "request", "request_fingerprint", "initialization_claim"])?;
-    object(&outcome, &["locator", "validated", "validation_confirmed", "advisory_permission_accepted", "deferral_committed", "outcome_fingerprint"])?;
-    object(&relation, &["project", "scope", "never_established", "registration_identity", "deferral_fingerprint", "outcome_fingerprint", "relation_fingerprint", "establishment_rule"])?;
+    object(
+        &locator,
+        &[
+            "project",
+            "request",
+            "request_fingerprint",
+            "initialization_claim",
+        ],
+    )?;
+    object(
+        &outcome,
+        &[
+            "locator",
+            "validated",
+            "validation_confirmed",
+            "advisory_permission_accepted",
+            "deferral_committed",
+            "outcome_fingerprint",
+        ],
+    )?;
+    object(
+        &relation,
+        &[
+            "project",
+            "scope",
+            "never_established",
+            "registration_identity",
+            "deferral_fingerprint",
+            "outcome_fingerprint",
+            "relation_fingerprint",
+            "establishment_rule",
+        ],
+    )?;
     let project = locator.get("project").ok_or_else(bad)?;
     let request = locator.get("request").ok_or_else(bad)?;
     let validated = outcome.get("validated").ok_or_else(bad)?;
     let instruction = request.get("instruction").ok_or_else(bad)?;
-    object(project, &["repository_identity_fingerprint", "retained_root", "physical_root_fingerprint", "registration_identity"])?;
-    object(request, &["scope", "instruction", "expected_initial_state", "request_key"])?;
-    object(validated, &["input", "instruction_fingerprint", "establishment_rule"])?;
-    object(instruction, &["mode", "choice", "human_approval_asserted", "text", "asserted_principal", "asserted_agent", "asserted_delegation"])?;
-    let bounded = |value: &serde_json::Value| value.as_str()
-        .is_some_and(|text| !text.trim().is_empty() && text.len() <= 4096 && !text.contains('\0'));
+    object(
+        project,
+        &[
+            "repository_identity_fingerprint",
+            "retained_root",
+            "physical_root_fingerprint",
+            "registration_identity",
+        ],
+    )?;
+    object(
+        request,
+        &[
+            "scope",
+            "instruction",
+            "expected_initial_state",
+            "request_key",
+        ],
+    )?;
+    object(
+        validated,
+        &["input", "instruction_fingerprint", "establishment_rule"],
+    )?;
+    object(
+        instruction,
+        &[
+            "mode",
+            "choice",
+            "human_approval_asserted",
+            "text",
+            "asserted_principal",
+            "asserted_agent",
+            "asserted_delegation",
+        ],
+    )?;
+    let bounded = |value: &serde_json::Value| {
+        value.as_str().is_some_and(|text| {
+            !text.trim().is_empty() && text.len() <= 4096 && !text.contains('\0')
+        })
+    };
     if !bounded(instruction.get("text").ok_or_else(bad)?)
-        || ["asserted_principal", "asserted_agent", "asserted_delegation"].iter()
-            .any(|key| instruction.get(*key).is_none_or(|value| !value.is_null() && !bounded(value)))
-        || instruction.get("mode").and_then(serde_json::Value::as_str) != Some("standalone_local_advisory")
-        || instruction.get("choice").and_then(serde_json::Value::as_str) != Some("defer_initial_governance")
-        || request.get("expected_initial_state").and_then(serde_json::Value::as_str) != Some("fresh_registration_unused")
-        || request_key.len() > 128 || request_key.is_empty()
-        || !request_key.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-    { return Err(bad()); }
+        || [
+            "asserted_principal",
+            "asserted_agent",
+            "asserted_delegation",
+        ]
+        .iter()
+        .any(|key| {
+            instruction
+                .get(*key)
+                .is_none_or(|value| !value.is_null() && !bounded(value))
+        })
+        || instruction.get("mode").and_then(serde_json::Value::as_str)
+            != Some("standalone_local_advisory")
+        || instruction
+            .get("choice")
+            .and_then(serde_json::Value::as_str)
+            != Some("defer_initial_governance")
+        || request
+            .get("expected_initial_state")
+            .and_then(serde_json::Value::as_str)
+            != Some("fresh_registration_unused")
+        || request_key.len() > 128
+        || request_key.is_empty()
+        || !request_key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    {
+        return Err(bad());
+    }
     let constraints = serde_json::json!([
         "positive_fresh_project_registration", "exact_single_project_and_scope",
         "explicit_human_approved_initial_local_advisory_instruction", "separate_validation_permission_and_commit",
@@ -1623,54 +2077,127 @@ pub(super) fn validate_captured_governance(
         "candidate_kind":null, "candidate_schema_ref":null,
         "required_authored_sources":[], "approval_sources":[], "exception_sources":[], "constraints":constraints,
     });
-    let rule_fingerprint = fingerprint("handbook.project-admission-governance.shipped-rule@2.0.0", &rule_content)?;
+    let rule_fingerprint = fingerprint(
+        "handbook.project-admission-governance.shipped-rule@2.0.0",
+        &rule_content,
+    )?;
     let mut exact_rule = rule_content.clone();
     exact_rule.as_object_mut().ok_or_else(bad)?.insert(
         "binding".into(),
         serde_json::json!({"ref":"handbook.admission-establishment.standalone@2.0.0","fingerprint":rule_fingerprint}),
     );
-    if validated.get("establishment_rule") != Some(&exact_rule) { return Err(bad()); }
+    if validated.get("establishment_rule") != Some(&exact_rule) {
+        return Err(bad());
+    }
     let request_identity = fingerprint(
         "handbook.project-admission-governance.request@2.0.0",
         &serde_json::json!({"project":project,"request":request}),
     )?;
-    let registration = fingerprint("handbook.admission-registration@2.0.0", &serde_json::json!([
-        project.get("repository_identity_fingerprint").ok_or_else(bad)?,
-        project.get("retained_root").ok_or_else(bad)?,
-        project.get("physical_root_fingerprint").ok_or_else(bad)?,
-    ]))?;
-    let deferral = fingerprint("handbook.admission-deferral@2.0.0", &serde_json::json!([
-        locator, validated, "never_established", "initial_choice_consumed"
-    ]))?;
-    let outcome_fp = fingerprint("handbook.admission-governance-outcome@2.0.0", &serde_json::json!([
-        locator, validated, deferral, "validated", "advisory_permission_accepted", "deferral_committed"
-    ]))?;
-    let relation_fp = fingerprint("handbook.admission-governance-current-relation@2.0.0", &serde_json::json!([
-        project, SCOPE, deferral, outcome_fp, "deferred_never_established"
-    ]))?;
-    if project.get("repository_identity_fingerprint").and_then(serde_json::Value::as_str) != Some(claim.proposed_repository_identity())
-        || project.get("physical_root_fingerprint").and_then(serde_json::Value::as_str) != Some(claim.physical_root_fingerprint())
-        || project.get("retained_root").and_then(serde_json::Value::as_str) != Some(capture.root_path.as_str())
-        || project.get("registration_identity").and_then(serde_json::Value::as_str) != Some(registration.as_str())
-        || locator.get("request_fingerprint").and_then(serde_json::Value::as_str) != Some(claim.request_digest())
+    let registration = fingerprint(
+        "handbook.admission-registration@2.0.0",
+        &serde_json::json!([
+            project
+                .get("repository_identity_fingerprint")
+                .ok_or_else(bad)?,
+            project.get("retained_root").ok_or_else(bad)?,
+            project.get("physical_root_fingerprint").ok_or_else(bad)?,
+        ]),
+    )?;
+    let deferral = fingerprint(
+        "handbook.admission-deferral@2.0.0",
+        &serde_json::json!([
+            locator,
+            validated,
+            "never_established",
+            "initial_choice_consumed"
+        ]),
+    )?;
+    let outcome_fp = fingerprint(
+        "handbook.admission-governance-outcome@2.0.0",
+        &serde_json::json!([
+            locator,
+            validated,
+            deferral,
+            "validated",
+            "advisory_permission_accepted",
+            "deferral_committed"
+        ]),
+    )?;
+    let relation_fp = fingerprint(
+        "handbook.admission-governance-current-relation@2.0.0",
+        &serde_json::json!([
+            project,
+            SCOPE,
+            deferral,
+            outcome_fp,
+            "deferred_never_established"
+        ]),
+    )?;
+    if project
+        .get("repository_identity_fingerprint")
+        .and_then(serde_json::Value::as_str)
+        != Some(claim.proposed_repository_identity())
+        || project
+            .get("physical_root_fingerprint")
+            .and_then(serde_json::Value::as_str)
+            != Some(claim.physical_root_fingerprint())
+        || project
+            .get("retained_root")
+            .and_then(serde_json::Value::as_str)
+            != Some(capture.root_path.as_str())
+        || project
+            .get("registration_identity")
+            .and_then(serde_json::Value::as_str)
+            != Some(registration.as_str())
+        || locator
+            .get("request_fingerprint")
+            .and_then(serde_json::Value::as_str)
+            != Some(claim.request_digest())
         || request_identity != claim.request_digest()
-        || request.get("request_key").and_then(serde_json::Value::as_str) != Some(request_key)
+        || request
+            .get("request_key")
+            .and_then(serde_json::Value::as_str)
+            != Some(request_key)
         || request.get("scope").and_then(serde_json::Value::as_str) != Some(SCOPE)
         || instruction.get("human_approval_asserted") != Some(&serde_json::Value::Bool(true))
         || validated.get("input") != Some(request)
-        || validated.get("instruction_fingerprint").and_then(serde_json::Value::as_str)
-            != Some(fingerprint("handbook.project-admission-governance.local-advisory-instruction@2.0.0", instruction)?.as_str())
+        || validated
+            .get("instruction_fingerprint")
+            .and_then(serde_json::Value::as_str)
+            != Some(
+                fingerprint(
+                    "handbook.project-admission-governance.local-advisory-instruction@2.0.0",
+                    instruction,
+                )?
+                .as_str(),
+            )
         || relation.get("project") != Some(project)
-        || relation.get("registration_identity").and_then(serde_json::Value::as_str) != Some(registration.as_str())
-        || relation.get("deferral_fingerprint").and_then(serde_json::Value::as_str) != Some(deferral.as_str())
-        || relation.get("outcome_fingerprint").and_then(serde_json::Value::as_str) != Some(outcome_fp.as_str())
-        || relation.get("relation_fingerprint").and_then(serde_json::Value::as_str) != Some(relation_fp.as_str())
-        || outcome.get("outcome_fingerprint").and_then(serde_json::Value::as_str) != Some(outcome_fp.as_str())
+        || relation
+            .get("registration_identity")
+            .and_then(serde_json::Value::as_str)
+            != Some(registration.as_str())
+        || relation
+            .get("deferral_fingerprint")
+            .and_then(serde_json::Value::as_str)
+            != Some(deferral.as_str())
+        || relation
+            .get("outcome_fingerprint")
+            .and_then(serde_json::Value::as_str)
+            != Some(outcome_fp.as_str())
+        || relation
+            .get("relation_fingerprint")
+            .and_then(serde_json::Value::as_str)
+            != Some(relation_fp.as_str())
+        || outcome
+            .get("outcome_fingerprint")
+            .and_then(serde_json::Value::as_str)
+            != Some(outcome_fp.as_str())
         || relation.get("establishment_rule") != validated.get("establishment_rule")
     {
         return Err(bad());
     }
-    let facts: Vec<Vec<u8>> = serde_json::from_value(original.get("facts").cloned().ok_or_else(bad)?).map_err(codec)?;
+    let facts: Vec<Vec<u8>> =
+        serde_json::from_value(original.get("facts").cloned().ok_or_else(bad)?).map_err(codec)?;
     if facts.len() != 9 || facts[4] != outcome_bytes || facts[6] != relation_bytes {
         return Err(bad());
     }
@@ -1678,18 +2205,37 @@ pub(super) fn validate_captured_governance(
     let expected_stages = vec![
         encode(&exact_rule)?,
         encode(&(instruction, instruction_fp))?,
-        encode(&("handbook.admission-deferral.v2", &locator, &deferral, "never_established"))?,
+        encode(&(
+            "handbook.admission-deferral.v2",
+            &locator,
+            &deferral,
+            "never_established",
+        ))?,
         outcome_bytes.clone(),
-        encode(&("consumed_initial_choice", &registration, claim.request_digest(), &outcome_fp))?,
+        encode(&(
+            "consumed_initial_choice",
+            &registration,
+            claim.request_digest(),
+            &outcome_fp,
+        ))?,
         relation_bytes.clone(),
     ];
-    let registration_bytes = encode(&("handbook.admission-registration.v2", project, "stable_fresh_project_registration"))?;
-    let stage_fingerprints = expected_stages.iter()
+    let registration_bytes = encode(&(
+        "handbook.admission-registration.v2",
+        project,
+        "stable_fresh_project_registration",
+    ))?;
+    let stage_fingerprints = expected_stages
+        .iter()
         .map(|value| fingerprint("handbook.admission-stage-bytes@2.0.0", value))
         .collect::<Result<Vec<_>, _>>()?;
     let expected_intent = encode(&(
-        "handbook.admission-intent.v2", claim.request_digest(),
-        fingerprint("handbook.admission-registration-bytes@2.0.0", &registration_bytes)?,
+        "handbook.admission-intent.v2",
+        claim.request_digest(),
+        fingerprint(
+            "handbook.admission-registration-bytes@2.0.0",
+            &registration_bytes,
+        )?,
         stage_fingerprints,
     ))?;
     let expected_decision = encode(&(
@@ -1697,8 +2243,12 @@ pub(super) fn validate_captured_governance(
         fingerprint("handbook.admission-intent-bytes@2.0.0", &expected_intent)?,
     ))?;
     let expected_terminal = encode(&(
-        "handbook.admission-terminal.v2", &outcome_fp,
-        fingerprint("handbook.admission-decision-bytes@2.0.0", &expected_decision)?,
+        "handbook.admission-terminal.v2",
+        &outcome_fp,
+        fingerprint(
+            "handbook.admission-decision-bytes@2.0.0",
+            &expected_decision,
+        )?,
         "exact_initial_current_relation_published",
     ))?;
     let condition = "verified_predecision_noncommit";
@@ -1706,55 +2256,100 @@ pub(super) fn validate_captured_governance(
         "locator":locator, "condition":condition, "deferral_committed":false,
         "outcome_fingerprint":fingerprint("handbook.admission-noncommit@2.0.0", &(&locator, condition))?,
     }))?;
-    if facts[0] != registration_bytes || facts[1..7] != expected_stages
-        || facts[7] != expected_intent || facts[8] != expected_decision
-        || terminal_bytes != expected_terminal || field_bytes(&original, "noncommit")? != expected_noncommit
-    { return Err(bad()); }
+    if facts[0] != registration_bytes
+        || facts[1..7] != expected_stages
+        || facts[7] != expected_intent
+        || facts[8] != expected_decision
+        || terminal_bytes != expected_terminal
+        || field_bytes(&original, "noncommit")? != expected_noncommit
+    {
+        return Err(bad());
+    }
 
     let proof = &capture.evidence;
-    object(proof, &["reference","outcome","evidence"])?;
-    let reference: file_native::EvidenceReference = serde_json::from_value(
-        proof.get("reference").cloned().ok_or_else(bad)?).map_err(codec)?;
-    let native_outcome: file_native::OriginalOutcome = serde_json::from_value(proof.get("outcome").cloned().ok_or_else(bad)?).map_err(codec)?;
+    object(proof, &["reference", "outcome", "evidence"])?;
+    let reference: file_native::EvidenceReference =
+        serde_json::from_value(proof.get("reference").cloned().ok_or_else(bad)?).map_err(codec)?;
+    let native_outcome: file_native::OriginalOutcome =
+        serde_json::from_value(proof.get("outcome").cloned().ok_or_else(bad)?).map_err(codec)?;
     let evidence = proof.get("evidence").ok_or_else(bad)?;
-    object(evidence, &["scope","binding","previous"])?;
-    let binding: file_native::EvidenceBinding = serde_json::from_value(
-        evidence.get("binding").cloned().ok_or_else(bad)?).map_err(codec)?;
+    object(evidence, &["scope", "binding", "previous"])?;
+    let binding: file_native::EvidenceBinding =
+        serde_json::from_value(evidence.get("binding").cloned().ok_or_else(bad)?).map_err(codec)?;
     let native_key = format!("governance/original/{id}");
-    let valid_token = |value: &str| value.len() == 64
-        && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let valid_token = |value: &str| {
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
     if native_outcome.disposition != file_native::OriginalDisposition::Selected
         || native_outcome.value != outcome_bytes
-        || reference.key != native_key || binding.key != native_key
+        || reference.key != native_key
+        || binding.key != native_key
         || binding.fingerprint != reference.fingerprint
         || field_str(evidence, "scope")? != claim.claim_fingerprint()
         || evidence.get("previous") != Some(&serde_json::Value::Null)
-        || binding.format != "file-native@1" || binding.namespace != "handbook.project-governance@1"
-        || binding.store != store || binding.expected != binding.predecessor
-        || binding.expected.sequence != 0 || binding.candidate != binding.resolving
-        || binding.candidate.store != store || binding.candidate.sequence != 1
+        || binding.format != "file-native@1"
+        || binding.namespace != "handbook.project-governance@1"
+        || binding.store != store
+        || binding.expected != binding.predecessor
+        || binding.expected.sequence != 0
+        || binding.candidate != binding.resolving
+        || binding.candidate.store != store
+        || binding.candidate.sequence != 1
         || native_outcome.sequence != binding.candidate.sequence
         || capture.version.sequence < native_outcome.sequence
-        || !valid_token(&binding.predecessor_token) || !valid_token(&binding.candidate.token)
+        || !valid_token(&binding.predecessor_token)
+        || !valid_token(&binding.candidate.token)
         || !valid_token(&reference.fingerprint)
     {
         return Err(bad());
     }
     let expected = &binding.expected;
-    let mut tx = file_native::Transaction::new(expected.clone(), &native_key, outcome_bytes.clone());
-    tx.set_evidence(claim.claim_fingerprint(), capture.original.as_bytes().to_vec()).map_err(codec)?;
-    tx.put("governance/root", capture.root.as_bytes().to_vec()).map_err(codec)?;
-    tx.put(format!("governance/request/{id}"), capture.original.as_bytes().to_vec()).map_err(codec)?;
-    tx.put("governance/current/contracts.evidence-freshness-policy/root", encode(current)?).map_err(codec)?;
-    tx.put(format!("governance/history/{:016x}", expected.sequence.checked_add(1).ok_or_else(bad)?),
-        encode(&(id, operation, &terminal_bytes))?).map_err(codec)?;
-    let native_fingerprint = DefinitionFingerprint::from_bytes(&serde_json::to_vec(&tx).map_err(codec)?).to_string();
+    let mut tx =
+        file_native::Transaction::new(expected.clone(), &native_key, outcome_bytes.clone());
+    tx.set_evidence(
+        claim.claim_fingerprint(),
+        capture.original.as_bytes().to_vec(),
+    )
+    .map_err(codec)?;
+    tx.put("governance/root", capture.root.as_bytes().to_vec())
+        .map_err(codec)?;
+    tx.put(
+        format!("governance/request/{id}"),
+        capture.original.as_bytes().to_vec(),
+    )
+    .map_err(codec)?;
+    tx.put(
+        "governance/current/contracts.evidence-freshness-policy/root",
+        encode(current)?,
+    )
+    .map_err(codec)?;
+    tx.put(
+        format!(
+            "governance/history/{:016x}",
+            expected.sequence.checked_add(1).ok_or_else(bad)?
+        ),
+        encode(&(id, operation, &terminal_bytes))?,
+    )
+    .map_err(codec)?;
+    let native_fingerprint =
+        DefinitionFingerprint::from_bytes(&serde_json::to_vec(&tx).map_err(codec)?).to_string();
     if native_fingerprint.strip_prefix("sha256:") != Some(reference.fingerprint.as_str()) {
         return Err(bad());
     }
     if let Some((transition_bytes, transition_evidence)) = &capture.transition {
-        return validate_transition(transition_bytes, transition_evidence, &selected_current,
-            &relation_bytes, &relation, &exact_rule, capture, claim);
+        return validate_transition(
+            transition_bytes,
+            transition_evidence,
+            &selected_current,
+            &relation_bytes,
+            &relation,
+            &exact_rule,
+            capture,
+            claim,
+        );
     }
     Ok(relation_bytes)
 }

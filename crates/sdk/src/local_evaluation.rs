@@ -2,10 +2,10 @@
 //!
 //! Supplied approval and review records are inputs. Contracts, Engine and Dock
 //! independently qualify them and retain the resulting owner observations.
-use handbook_contracts::project_admission_governance::ProjectAdmissionBindingV3;
 use crate::local_check::LocalCheckLocatorV1;
 use crate::local_setup::LocalInitialSetupLocatorV1;
 use crate::HandbookSdkV1;
+use handbook_contracts::project_admission_governance::ProjectAdmissionBindingV3;
 use handbook_contracts::{
     ContractOwnerRepositoryErrorV1, ContractOwnerRepositoryV1, ExactBindingV1, SemanticTimeV1,
 };
@@ -452,7 +452,12 @@ impl HandbookSdkV1 {
         handbook_engine::repository_durability::admit_native_production_manifest_v1(
             handbook_dock::production_manifest_bytes_v1(),
         )
-        .map_err(|_| engine_error("native_manifest", "compiled native manifest admission refused"))?;
+        .map_err(|_| {
+            engine_error(
+                "native_manifest",
+                "compiled native manifest admission refused",
+            )
+        })?;
         #[cfg(feature = "governance-test-support")]
         check_additional_native_manifest_for_testing_v1()?;
         let snapshot = self.recover_local_evaluation(session.evaluation)?;
@@ -625,7 +630,7 @@ impl HandbookSdkV1 {
             read_paths: dock_read_paths,
             write_subtrees: vec![],
         };
-        Ok(NativeLocalEvaluationAuthorityV1::with_final_verification(
+        NativeLocalEvaluationAuthorityV1::with_final_verification(
             &self.repo_root,
             session.authority,
             session.original_issuance,
@@ -654,7 +659,7 @@ impl HandbookSdkV1 {
                 })();
                 Ok(closed)
             },
-        )??)
+        )?
     }
 
     /// Exact retained recovery, including an uncertain stage, never executes.
@@ -734,7 +739,7 @@ impl HandbookSdkV1 {
     ) -> Result<T, LocalEvaluationSdkErrorV1> {
         require_initial(session.initial, session.authority)?;
         let current = self.observe_local_check_basis(session.initial)?;
-        Ok(NativeLocalEvaluationAuthorityV1::with_verification(
+        NativeLocalEvaluationAuthorityV1::with_verification(
             &self.repo_root,
             session.authority,
             session.original_issuance,
@@ -744,7 +749,7 @@ impl HandbookSdkV1 {
             &current,
             &session.authorization_request.reach,
             |admission| Ok(consume(admission)),
-        )??)
+        )?
     }
 }
 
@@ -790,7 +795,12 @@ fn check_additional_native_manifest_for_testing_v1() -> Result<(), LocalAuthorit
     NATIVE_MANIFEST_ADDITIONAL_TEST_BYTES.with(|slot| {
         if let Some(bytes) = slot.get() {
             handbook_engine::repository_durability::admit_native_production_manifest_v1(bytes)
-                .map_err(|_| engine_error("native_manifest", "additional test manifest admission refused"))?;
+                .map_err(|_| {
+                    engine_error(
+                        "native_manifest",
+                        "additional test manifest admission refused",
+                    )
+                })?;
         }
         Ok(())
     })

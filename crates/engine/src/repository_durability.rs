@@ -9,7 +9,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, VecDeque};
 use std::error::Error;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+#[cfg(windows)]
+use std::fs::OpenOptions;
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -36,21 +38,33 @@ struct WorkObjectInjection {
 fn work_object_inject_error(count: usize) -> bool {
     WORK_OBJECT_INJECT.with(|injection| {
         let mut injection = injection.borrow_mut();
-        let matched = WORK_OBJECT_OBSERVATIONS.with(|events| events.borrow().iter().any(|event| event.0 == "metadata"));
+        let matched = WORK_OBJECT_OBSERVATIONS
+            .with(|events| events.borrow().iter().any(|event| event.0 == "metadata"));
         if injection.error_at == Some(count) || (injection.error_after_match && matched) {
             injection.error_at = None;
             injection.error_after_match = false;
             true
-        } else { false }
+        } else {
+            false
+        }
     })
 }
 #[cfg(test)]
 fn work_object_inject_name(count: usize) -> Option<bool> {
     WORK_OBJECT_INJECT.with(|injection| {
         let mut injection = injection.borrow_mut();
-        if injection.malformed_at.as_ref().is_some_and(|(at, _)| *at == count) {
-            injection.malformed_at.take().map(|(_, invalid_encoding)| invalid_encoding)
-        } else { None }
+        if injection
+            .malformed_at
+            .as_ref()
+            .is_some_and(|(at, _)| *at == count)
+        {
+            injection
+                .malformed_at
+                .take()
+                .map(|(_, invalid_encoding)| invalid_encoding)
+        } else {
+            None
+        }
     })
 }
 #[cfg(test)]
@@ -59,16 +73,20 @@ fn work_object_is_carrier(name: &str) -> bool {
 }
 #[cfg(test)]
 fn work_object_observe(operation: &str, detail: &str) {
-    WORK_OBJECT_OBSERVATIONS.with(|events| events.borrow_mut().push((operation.into(), detail.into())));
+    WORK_OBJECT_OBSERVATIONS
+        .with(|events| events.borrow_mut().push((operation.into(), detail.into())));
     if operation == "metadata" || operation == "classified" {
         WORK_OBJECT_GATE.with(|gate| {
             let mut gate = gate.borrow_mut();
-            if gate.as_ref().is_some_and(|(name, _, _)|
+            if gate.as_ref().is_some_and(|(name, _, _)| {
                 (operation == "metadata" && name == detail)
-                    || (operation == "classified" && name == &format!("classified:{detail}"))) {
+                    || (operation == "classified" && name == &format!("classified:{detail}"))
+            }) {
                 let (_, started, resumed) = gate.take().unwrap();
                 started.send(()).unwrap();
-                resumed.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                resumed
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
             }
         });
     }
@@ -113,7 +131,9 @@ fn parse_native_manifest_sha256_v1(value: &str) -> Result<[u8; 32], RepositoryDu
         .strip_prefix("sha256:")
         .ok_or_else(|| mismatch("native manifest fingerprint is malformed"))?;
     if hex.len() != 64
-        || !hex.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || !hex
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
         return Err(mismatch("native manifest fingerprint is malformed"));
     }
@@ -135,16 +155,24 @@ pub fn admit_native_production_manifest_v1(
     }
     let target = env!("HANDBOOK_ENGINE_COMPILE_TARGET_V1");
     let expected = match target {
-        "x86_64-unknown-linux-gnu" => "ed896174fdaf405e7afb7a316fa8a97c5a72879789e5a9a924099efef5ac367e",
-        "x86_64-pc-windows-msvc" => "534e21f4f60965c65d5243bcf04b4f8aa5eb2b4cf783e2654778c710fce31540",
-        "aarch64-apple-darwin" => "0666ecfc0902d10c668d20b533a19a45e2827535f987a420d4911b760e3f67cb",
+        "x86_64-unknown-linux-gnu" => {
+            "ed896174fdaf405e7afb7a316fa8a97c5a72879789e5a9a924099efef5ac367e"
+        }
+        "x86_64-pc-windows-msvc" => {
+            "534e21f4f60965c65d5243bcf04b4f8aa5eb2b4cf783e2654778c710fce31540"
+        }
+        "aarch64-apple-darwin" => {
+            "0666ecfc0902d10c668d20b533a19a45e2827535f987a420d4911b760e3f67cb"
+        }
         _ => return Err(mismatch("native manifest target is unsupported")),
     };
     if format!("{:x}", Sha256::digest(bytes)) != expected {
-        return Err(mismatch("native manifest does not match the target commitment"));
+        return Err(mismatch(
+            "native manifest does not match the target commitment",
+        ));
     }
-    let manifest: serde_json::Value = serde_json::from_slice(bytes)
-        .map_err(|_| mismatch("native manifest cannot be parsed"))?;
+    let manifest: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| mismatch("native manifest cannot be parsed"))?;
     let bundle = &manifest["implementation_bundle"];
     if bundle["target"].as_str() != Some(target) {
         return Err(mismatch("native manifest target does not match"));
@@ -174,7 +202,9 @@ pub fn admit_native_production_manifest_v1(
             || relative.contains(':')
             || previous.as_deref().is_some_and(|old| old >= relative)
         {
-            return Err(mismatch("native manifest member path is invalid or unordered"));
+            return Err(mismatch(
+                "native manifest member path is invalid or unordered",
+            ));
         }
         let path = format!("{package_root}/{relative}");
         ValidatedRelativePath::parse(&path, false)?;
@@ -188,14 +218,20 @@ pub fn admit_native_production_manifest_v1(
             .checked_add(length)
             .ok_or_else(|| bound("native manifest member bytes overflowed"))?;
         if total > MAX_RETAINED_TREE_BYTES {
-            return Err(bound("native manifest members exceed their aggregate bound"));
+            return Err(bound(
+                "native manifest members exceed their aggregate bound",
+            ));
         }
         let sha256 = parse_native_manifest_sha256_v1(
             file["sha256"]
                 .as_str()
                 .ok_or_else(|| mismatch("native manifest member fingerprint is absent"))?,
         )?;
-        members.push(RepositoryNativeManifestMemberV1 { path, length, sha256 });
+        members.push(RepositoryNativeManifestMemberV1 {
+            path,
+            length,
+            sha256,
+        });
         previous = Some(relative.to_owned());
     }
     Ok(RepositoryNativeManifestAdmissionV1 { members })
@@ -236,7 +272,8 @@ pub struct RepositoryDurabilityErrorV1 {
 // not a new public error category and does not alter ordinary comparisons.
 impl fmt::Debug for RepositoryDurabilityErrorV1 {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("RepositoryDurabilityErrorV1")
+        formatter
+            .debug_struct("RepositoryDurabilityErrorV1")
             .field("kind", &self.kind)
             .field("detail", &self.detail)
             .finish()
@@ -255,7 +292,11 @@ impl RepositoryDurabilityErrorV1 {
         kind: RepositoryDurabilityErrorKindV1,
         detail: &'static str,
     ) -> Self {
-        Self { kind, detail, native_source_evidence: None }
+        Self {
+            kind,
+            detail,
+            native_source_evidence: None,
+        }
     }
     pub(crate) fn prepared_identity_occupied() -> Self {
         Self {
@@ -462,13 +503,20 @@ impl RepositoryExactFilesCheckpointV1<'_> {
     ) -> Result<(), RepositoryDurabilityErrorV1> {
         self.validate()?;
         if !self.inner.root.same_physical_root(root) {
-            return Err(unsafe_fs("source checkpoint belongs to another physical root"));
+            return Err(unsafe_fs(
+                "source checkpoint belongs to another physical root",
+            ));
         }
         let expected = admission.native_member_v1(relative)?;
-        let retained = self.inner.files.iter()
+        let retained = self
+            .inner
+            .files
+            .iter()
             .find(|file| file.relative == relative)
             .ok_or_else(|| unsafe_fs("required native member is not pinned"))?;
-        let member = retained.native_member.as_ref()
+        let member = retained
+            .native_member
+            .as_ref()
             .ok_or_else(|| unsafe_fs("pinned file lacks native manifest admission"))?;
         if member.path != expected.path
             || member.length != expected.length
@@ -476,7 +524,9 @@ impl RepositoryExactFilesCheckpointV1<'_> {
             || retained.snapshot.length != expected.length
             || retained.content_fingerprint != expected.sha256
         {
-            return Err(unsafe_fs("pinned native member differs from manifest admission"));
+            return Err(unsafe_fs(
+                "pinned native member differs from manifest admission",
+            ));
         }
         self.validate()
     }
@@ -522,7 +572,9 @@ impl RetainedRepositoryTreeGuardV1<'_> {
                     || retained_native_file_fingerprint_v1(&current, member)?
                         != guard.content_fingerprint
                 {
-                    return Err(unsafe_fs("retained native member content changed during authority use"));
+                    return Err(unsafe_fs(
+                        "retained native member content changed during authority use",
+                    ));
                 }
             } else if !guard.relative.ends_with(".lock")
                 && (retained_file_fingerprint(&guard.file, guard.snapshot.length)?
@@ -572,20 +624,32 @@ fn classify_native_source_error_v1(
 ) -> RepositoryNativeSourceFailureV1 {
     match error.native_source_evidence {
         Some(NativeSourceObservationEvidenceV1::Missing) => {
-            if witnessed { RepositoryNativeSourceFailureV1::Unsafe }
-            else { RepositoryNativeSourceFailureV1::Missing }
+            if witnessed {
+                RepositoryNativeSourceFailureV1::Unsafe
+            } else {
+                RepositoryNativeSourceFailureV1::Missing
+            }
         }
-        Some(NativeSourceObservationEvidenceV1::Unobservable) => RepositoryNativeSourceFailureV1::Unavailable,
-        Some(NativeSourceObservationEvidenceV1::DetectedUnsafe) => RepositoryNativeSourceFailureV1::Unsafe,
+        Some(NativeSourceObservationEvidenceV1::Unobservable) => {
+            RepositoryNativeSourceFailureV1::Unavailable
+        }
+        Some(NativeSourceObservationEvidenceV1::DetectedUnsafe) => {
+            RepositoryNativeSourceFailureV1::Unsafe
+        }
         None => match error.kind {
             RepositoryDurabilityErrorKindV1::NotFound => {
-                if witnessed { RepositoryNativeSourceFailureV1::Unsafe }
-                else { RepositoryNativeSourceFailureV1::Missing }
+                if witnessed {
+                    RepositoryNativeSourceFailureV1::Unsafe
+                } else {
+                    RepositoryNativeSourceFailureV1::Missing
+                }
             }
             RepositoryDurabilityErrorKindV1::UnsafeFilesystem
             | RepositoryDurabilityErrorKindV1::InvalidRelativePath
             | RepositoryDurabilityErrorKindV1::BoundExceeded
-            | RepositoryDurabilityErrorKindV1::CurrentValueMismatch => RepositoryNativeSourceFailureV1::Unsafe,
+            | RepositoryDurabilityErrorKindV1::CurrentValueMismatch => {
+                RepositoryNativeSourceFailureV1::Unsafe
+            }
             _ => RepositoryNativeSourceFailureV1::Unavailable,
         },
     }
@@ -619,7 +683,9 @@ pub fn open_production_source_root_v1(
 
 impl RepositoryNativeSourceRootV1 {
     /// Revalidates the original path witness without reducing failure to bool.
-    pub fn validate_production_source_root_v1(&self) -> Result<(), RepositoryNativeSourceFailureV1> {
+    pub fn validate_production_source_root_v1(
+        &self,
+    ) -> Result<(), RepositoryNativeSourceFailureV1> {
         validate_production_source_root_v1(&self.root)
             .map_err(|error| classify_native_source_error_v1(error, true))
     }
@@ -646,11 +712,18 @@ impl RepositoryNativeSourceRootV1 {
         relative: &str,
     ) -> Result<(Vec<u8>, RepositoryNativeSourceFileV1<'_>), RepositoryNativeSourceFailureV1> {
         const PREFIX: &str = ".handbook/state/dock/local-evaluation-v1/packages/";
-        let member = admission.members.iter().find(|member| {
-            member.path.strip_prefix(PREFIX)
-                .and_then(|tail| tail.split_once('/').map(|(_, relative)| relative))
-                == Some(relative)
-        }).cloned().ok_or(RepositoryNativeSourceFailureV1::Unsafe)?;
+        let member = admission
+            .members
+            .iter()
+            .find(|member| {
+                member
+                    .path
+                    .strip_prefix(PREFIX)
+                    .and_then(|tail| tail.split_once('/').map(|(_, relative)| relative))
+                    == Some(relative)
+            })
+            .cloned()
+            .ok_or(RepositoryNativeSourceFailureV1::Unsafe)?;
         capture_production_source_file_v1(self, relative, member)
     }
 }
@@ -668,12 +741,23 @@ pub struct RepositoryNativeSourceInventoryV1<'root> {
 
 fn production_source_inventory_expected_v1(
     admission: &RepositoryNativeManifestAdmissionV1,
-) -> Result<std::collections::BTreeMap<String, std::collections::BTreeMap<String, RepositoryDirectoryEntryKindV1>>, RepositoryNativeSourceInventoryRefusedV1> {
+) -> Result<
+    std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, RepositoryDirectoryEntryKindV1>,
+    >,
+    RepositoryNativeSourceInventoryRefusedV1,
+> {
     const PREFIX: &str = ".handbook/state/dock/local-evaluation-v1/packages/";
-    let mut expected: std::collections::BTreeMap<String, std::collections::BTreeMap<String, RepositoryDirectoryEntryKindV1>> = std::collections::BTreeMap::new();
+    let mut expected: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, RepositoryDirectoryEntryKindV1>,
+    > = std::collections::BTreeMap::new();
     expected.insert(String::new(), std::collections::BTreeMap::new());
     for member in &admission.members {
-        let relative = member.path.strip_prefix(PREFIX)
+        let relative = member
+            .path
+            .strip_prefix(PREFIX)
             .and_then(|tail| tail.split_once('/').map(|(_, relative)| relative))
             .ok_or(RepositoryNativeSourceInventoryRefusedV1)?;
         let path = ValidatedRelativePath::parse(relative, false)
@@ -682,14 +766,22 @@ fn production_source_inventory_expected_v1(
         let mut parent = String::new();
         for (index, part) in parts.iter().enumerate() {
             let last = index + 1 == parts.len();
-            let kind = if last { RepositoryDirectoryEntryKindV1::RegularFile }
-                       else { RepositoryDirectoryEntryKindV1::Directory };
-            let previous = expected.entry(parent.clone()).or_default().insert((*part).to_owned(), kind);
+            let kind = if last {
+                RepositoryDirectoryEntryKindV1::RegularFile
+            } else {
+                RepositoryDirectoryEntryKindV1::Directory
+            };
+            let previous = expected
+                .entry(parent.clone())
+                .or_default()
+                .insert((*part).to_owned(), kind);
             if previous.is_some_and(|prior| prior != kind || last) {
                 return Err(RepositoryNativeSourceInventoryRefusedV1);
             }
             if !last {
-                if !parent.is_empty() { parent.push('/'); }
+                if !parent.is_empty() {
+                    parent.push('/');
+                }
                 parent.push_str(part);
                 expected.entry(parent.clone()).or_default();
             }
@@ -702,13 +794,15 @@ fn validate_source_inventory_root_v1(
     root: &RepositoryNativeSourceRootV1,
     expected: DirectorySnapshot,
 ) -> Result<(), RepositoryNativeSourceInventoryRefusedV1> {
-    root.validate_production_source_root_v1().map_err(|_| RepositoryNativeSourceInventoryRefusedV1)?;
-    if directory_snapshot(&root.root.root)
-        .map_err(|_| RepositoryNativeSourceInventoryRefusedV1)? != expected
+    root.validate_production_source_root_v1()
+        .map_err(|_| RepositoryNativeSourceInventoryRefusedV1)?;
+    if directory_snapshot(&root.root.root).map_err(|_| RepositoryNativeSourceInventoryRefusedV1)?
+        != expected
     {
         return Err(RepositoryNativeSourceInventoryRefusedV1);
     }
-    root.validate_production_source_root_v1().map_err(|_| RepositoryNativeSourceInventoryRefusedV1)
+    root.validate_production_source_root_v1()
+        .map_err(|_| RepositoryNativeSourceInventoryRefusedV1)
 }
 
 impl RepositoryNativeSourceRootV1 {
@@ -716,13 +810,17 @@ impl RepositoryNativeSourceRootV1 {
     pub fn retain_production_source_inventory_v1(
         &self,
         admission: &RepositoryNativeManifestAdmissionV1,
-    ) -> Result<RepositoryNativeSourceInventoryV1<'_>, RepositoryNativeSourceInventoryRefusedV1> {
+    ) -> Result<RepositoryNativeSourceInventoryV1<'_>, RepositoryNativeSourceInventoryRefusedV1>
+    {
         let expected = production_source_inventory_expected_v1(admission)?;
-        self.validate_production_source_root_v1().map_err(|_| RepositoryNativeSourceInventoryRefusedV1)?;
+        self.validate_production_source_root_v1()
+            .map_err(|_| RepositoryNativeSourceInventoryRefusedV1)?;
         let root_snapshot = directory_snapshot(&self.root.root)
             .map_err(|_| RepositoryNativeSourceInventoryRefusedV1)?;
         let mut guard = RepositoryNativeSourceInventoryV1 {
-            root: self, root_snapshot, directories: Vec::new(),
+            root: self,
+            root_snapshot,
+            directories: Vec::new(),
         };
         let mut pending = VecDeque::from([String::new()]);
         while let Some(relative) = pending.pop_front() {
@@ -733,39 +831,60 @@ impl RepositoryNativeSourceRootV1 {
                     .map_err(|_| RepositoryNativeSourceInventoryRefusedV1)?;
                 let snapshot = directory_snapshot(&directory)
                     .map_err(|_| RepositoryNativeSourceInventoryRefusedV1)?;
-                guard.directories.push(RetainedTreeDirectory { relative: relative.clone(), directory, snapshot });
+                guard.directories.push(RetainedTreeDirectory {
+                    relative: relative.clone(),
+                    directory,
+                    snapshot,
+                });
             }
             let validate_current = || -> Result<(), RepositoryNativeSourceInventoryRefusedV1> {
                 validate_source_inventory_root_v1(self, root_snapshot)?;
                 if !relative.is_empty() {
-                    let current = guard.directories.last().ok_or(RepositoryNativeSourceInventoryRefusedV1)?;
+                    let current = guard
+                        .directories
+                        .last()
+                        .ok_or(RepositoryNativeSourceInventoryRefusedV1)?;
                     validate_source_parent_guards_v1(&self.root, std::slice::from_ref(current))
                         .map_err(|_| RepositoryNativeSourceInventoryRefusedV1)?;
                 }
                 validate_source_inventory_root_v1(self, root_snapshot)
             };
-            let children = expected.get(&relative).ok_or(RepositoryNativeSourceInventoryRefusedV1)?;
+            let children = expected
+                .get(&relative)
+                .ok_or(RepositoryNativeSourceInventoryRefusedV1)?;
             if children.len() > MAX_NATIVE_MANIFEST_MEMBERS {
                 return Err(RepositoryNativeSourceInventoryRefusedV1);
             }
-            let limit = children.len().checked_add(1).ok_or(RepositoryNativeSourceInventoryRefusedV1)?;
+            let limit = children
+                .len()
+                .checked_add(1)
+                .ok_or(RepositoryNativeSourceInventoryRefusedV1)?;
             validate_current()?;
             // Unix reopens the name; Windows lists a pinned path. Retained and
             // current directory witnesses bracket the existing listing call.
-            let entries = self.root.list_directory_bounded(&relative, limit)
+            let entries = self
+                .root
+                .list_directory_bounded(&relative, limit)
                 .map_err(|_| RepositoryNativeSourceInventoryRefusedV1)?;
             #[cfg(all(test, target_os = "linux"))]
             native_listing_race_test::after_source_listing_v1();
             validate_current()?;
-            if entries.len() != children.len() { return Err(RepositoryNativeSourceInventoryRefusedV1); }
+            if entries.len() != children.len() {
+                return Err(RepositoryNativeSourceInventoryRefusedV1);
+            }
             let mut seen = BTreeSet::new();
             for entry in entries {
-                if children.get(entry.name()) != Some(&entry.kind()) || !seen.insert(entry.name().to_owned()) {
+                if children.get(entry.name()) != Some(&entry.kind())
+                    || !seen.insert(entry.name().to_owned())
+                {
                     return Err(RepositoryNativeSourceInventoryRefusedV1);
                 }
                 if entry.kind() == RepositoryDirectoryEntryKindV1::Directory {
-                    let child = if relative.is_empty() { entry.name().to_owned() }
-                                else { format!("{}/{}", relative, entry.name()) };
+                    let child = if relative.is_empty() {
+                        entry.name().to_owned()
+                    } else {
+                        format!("{}/{}", relative, entry.name())
+                    };
                     pending.push_back(child);
                 }
             }
@@ -777,7 +896,9 @@ impl RepositoryNativeSourceRootV1 {
 
 impl RepositoryNativeSourceInventoryV1<'_> {
     /// Checks retained and current directory identities and versions.
-    pub fn validate_production_source_inventory_v1(&self) -> Result<(), RepositoryNativeSourceInventoryRefusedV1> {
+    pub fn validate_production_source_inventory_v1(
+        &self,
+    ) -> Result<(), RepositoryNativeSourceInventoryRefusedV1> {
         validate_source_inventory_root_v1(self.root, self.root_snapshot)?;
         validate_source_parent_guards_v1(&self.root.root, &self.directories)
             .map_err(|_| RepositoryNativeSourceInventoryRefusedV1)?;
@@ -790,7 +911,8 @@ fn validate_production_source_root_v1(
 ) -> Result<(), RepositoryDurabilityErrorV1> {
     #[cfg(target_os = "linux")]
     if let Some(journal) = &root.linux_journal {
-        return journal.lock()
+        return journal
+            .lock()
             .map_err(|_| uncertain("repository relevant-entry journal mutex poisoned"))?
             .validate(&root.root, root.identity);
     }
@@ -804,7 +926,9 @@ fn validate_production_source_root_v1(
                 || current.changed_seconds != retained.changed_seconds
                 || current.changed_nanoseconds != retained.changed_nanoseconds
             {
-                return Err(unsafe_fs("repository root ancestor changed during retained operation"));
+                return Err(unsafe_fs(
+                    "repository root ancestor changed during retained operation",
+                ));
             }
         }
         // Preserve the existing fallback reopen and identity checks, while
@@ -814,7 +938,9 @@ fn validate_production_source_root_v1(
             || directory_identity(&root.root)? != root.identity
             || directory_identity(&current.root)? != root.identity
         {
-            return Err(unsafe_fs("repository path no longer names the retained physical root"));
+            return Err(unsafe_fs(
+                "repository path no longer names the retained physical root",
+            ));
         }
     }
     #[cfg(windows)]
@@ -843,7 +969,9 @@ fn source_parent_guards_v1(
     let mut path = String::new();
     let mut guards = Vec::new();
     for part in parts.iter().take(parts.len().saturating_sub(1)) {
-        if !path.is_empty() { path.push('/'); }
+        if !path.is_empty() {
+            path.push('/');
+        }
         path.push_str(part);
         let validated = ValidatedRelativePath::parse(&path, false)?;
         let directory = match platform::open_retained_directory(root, &validated) {
@@ -852,12 +980,17 @@ fn source_parent_guards_v1(
                 // Preserve the original failure only if all earlier witnessed
                 // root and parent identities still validate.
                 validate_production_source_root_v1(root).map_err(after_native_source_witness_v1)?;
-                validate_source_parent_guards_v1(root, &guards).map_err(after_native_source_witness_v1)?;
+                validate_source_parent_guards_v1(root, &guards)
+                    .map_err(after_native_source_witness_v1)?;
                 return Err(error);
             }
         };
         let snapshot = directory_snapshot(&directory)?;
-        guards.push(RetainedTreeDirectory { relative: path.clone(), directory, snapshot });
+        guards.push(RetainedTreeDirectory {
+            relative: path.clone(),
+            directory,
+            snapshot,
+        });
     }
     Ok(guards)
 }
@@ -871,7 +1004,9 @@ fn validate_source_parent_guards_v1(
         let relative = ValidatedRelativePath::parse(&guard.relative, false)?;
         let current = platform::open_retained_directory(root, &relative)?;
         if retained != guard.snapshot || directory_snapshot(&current)? != guard.snapshot {
-            return Err(unsafe_fs("native source parent identity or version changed"));
+            return Err(unsafe_fs(
+                "native source parent identity or version changed",
+            ));
         }
     }
     Ok(())
@@ -895,16 +1030,26 @@ fn capture_production_source_file_v1<'root>(
     if snapshot.length != expected.length || expected.length > MAX_NATIVE_MEMBER_BYTES {
         return Err(RepositoryNativeSourceFailureV1::Unsafe);
     }
-    let limit = expected.length.checked_add(1).ok_or(RepositoryNativeSourceFailureV1::Unsafe)?;
+    let limit = expected
+        .length
+        .checked_add(1)
+        .ok_or(RepositoryNativeSourceFailureV1::Unsafe)?;
     let mut bytes = Vec::new();
-    (&mut file).take(limit).read_to_end(&mut bytes)
+    (&mut file)
+        .take(limit)
+        .read_to_end(&mut bytes)
         .map_err(|_| RepositoryNativeSourceFailureV1::Unavailable)?;
     let fingerprint: [u8; 32] = Sha256::digest(&bytes).into();
     if bytes.len() as u64 != expected.length || fingerprint != expected.sha256 {
         return Err(RepositoryNativeSourceFailureV1::Unsafe);
     }
     let guard = RepositoryNativeSourceFileV1 {
-        root, relative: path, file: std::sync::Mutex::new(file), snapshot, expected, parents,
+        root,
+        relative: path,
+        file: std::sync::Mutex::new(file),
+        snapshot,
+        expected,
+        parents,
     };
     guard.validate_production_source_file_v1()?;
     Ok((bytes, guard))
@@ -912,13 +1057,19 @@ fn capture_production_source_file_v1<'root>(
 
 impl RepositoryNativeSourceFileV1<'_> {
     /// Revalidates retained and named handles, including parents and root.
-    pub fn validate_production_source_file_v1(&self) -> Result<(), RepositoryNativeSourceFailureV1> {
+    pub fn validate_production_source_file_v1(
+        &self,
+    ) -> Result<(), RepositoryNativeSourceFailureV1> {
         self.root.validate_production_source_root_v1()?;
         validate_source_parent_guards_v1(&self.root.root, &self.parents)
             .map_err(|error| classify_native_source_error_v1(error, true))?;
-        let file = self.file.lock().map_err(|_| RepositoryNativeSourceFailureV1::Unavailable)?;
+        let file = self
+            .file
+            .lock()
+            .map_err(|_| RepositoryNativeSourceFailureV1::Unavailable)?;
         if regular_file_snapshot(&file)
-            .map_err(|error| classify_native_source_error_v1(error, true))? != self.snapshot
+            .map_err(|error| classify_native_source_error_v1(error, true))?
+            != self.snapshot
         {
             return Err(RepositoryNativeSourceFailureV1::Unsafe);
         }
@@ -928,7 +1079,8 @@ impl RepositoryNativeSourceFileV1<'_> {
             .map_err(|error| classify_native_source_error_v1(error, true))?
             .ok_or(RepositoryNativeSourceFailureV1::Unsafe)?;
         if regular_file_snapshot(&current)
-            .map_err(|error| classify_native_source_error_v1(error, true))? != self.snapshot
+            .map_err(|error| classify_native_source_error_v1(error, true))?
+            != self.snapshot
         {
             return Err(RepositoryNativeSourceFailureV1::Unsafe);
         }
@@ -942,10 +1094,17 @@ impl RepositoryNativeSourceFileV1<'_> {
     }
 
     /// Returns permissions from the retained file between currentness checks.
-    pub fn production_source_file_permissions_v1(&self) -> Result<fs::Permissions, RepositoryNativeSourceFailureV1> {
+    pub fn production_source_file_permissions_v1(
+        &self,
+    ) -> Result<fs::Permissions, RepositoryNativeSourceFailureV1> {
         self.validate_production_source_file_v1()?;
-        let permissions = self.file.lock().map_err(|_| RepositoryNativeSourceFailureV1::Unavailable)?
-            .metadata().map_err(|_| RepositoryNativeSourceFailureV1::Unavailable)?.permissions();
+        let permissions = self
+            .file
+            .lock()
+            .map_err(|_| RepositoryNativeSourceFailureV1::Unavailable)?
+            .metadata()
+            .map_err(|_| RepositoryNativeSourceFailureV1::Unavailable)?
+            .permissions();
         self.validate_production_source_file_v1()?;
         Ok(permissions)
     }
@@ -1240,7 +1399,9 @@ impl RetainedRepositoryRootV1 {
         if parts.len() != 8
             || parts[..5] != [".handbook", "work-state", "v1", "database", "objects"]
             || parts[7].len() != 64
-            || !parts[7].bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || !parts[7]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             || parts[5] != &parts[7][..2]
             || parts[6] != &parts[7][2..4]
         {
@@ -1286,7 +1447,9 @@ impl RetainedRepositoryRootV1 {
         #[cfg(target_os = "linux")]
         if let Some((root, identity, journal)) = linux_path_guard::capture(&root_path)? {
             let retained = Self {
-                root, identity, root_path,
+                root,
+                identity,
+                root_path,
                 ancestor_epochs: Vec::new(),
                 linux_journal: Some(std::sync::Mutex::new(journal)),
             };
@@ -1302,7 +1465,9 @@ impl RetainedRepositoryRootV1 {
                 OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY | OFlags::NOFOLLOW,
                 Mode::empty(),
             )
-            .map_err(|error| source_directory_open_error_v1("repository root no-follow open failed", error))?;
+            .map_err(|error| {
+                source_directory_open_error_v1("repository root no-follow open failed", error)
+            })?;
             let root = File::from(root);
             let identity = directory_identity(&root)?;
             let ancestor_epochs = retain_unix_ancestor_epochs(&root_path)?;
@@ -1489,6 +1654,7 @@ impl RetainedRepositoryRootV1 {
     /// The held native owner lock validates its own identity and generation;
     /// rereading that locked file through a second handle is unsafe on Windows.
     /// No operating state or current authority is a historical dependency.
+    #[allow(dead_code, reason = "Preserve the bounded internal work-history guard")]
     pub(crate) fn retain_work_history_tree_guard_v1(
         &self,
     ) -> Result<RetainedRepositoryTreeGuardV1<'_>, RepositoryDurabilityErrorV1> {
@@ -1579,8 +1745,11 @@ impl RetainedRepositoryRootV1 {
                     "source file population exceeds the retained byte bound",
                 ));
             }
-            let native_member = admission.members.iter()
-                .find(|member| member.path == relative.as_str()).cloned();
+            let native_member = admission
+                .members
+                .iter()
+                .find(|member| member.path == relative.as_str())
+                .cloned();
             let content_fingerprint = if let Some(member) = &native_member {
                 retained_native_file_fingerprint_v1(&file, member)?
             } else {
@@ -1762,16 +1931,24 @@ impl RetainedRepositoryRootV1 {
         Ok((directories, files))
     }
 
+    #[cfg_attr(
+        not(feature = "test-support"),
+        allow(
+            clippy::unused_enumerate_index,
+            reason = "The index is used by the test-support ancestor diagnostic"
+        )
+    )]
     fn require_stable_path_epoch(&self) -> Result<(), RepositoryDurabilityErrorV1> {
         #[cfg(target_os = "linux")]
         if let Some(journal) = &self.linux_journal {
-            return journal.lock()
+            return journal
+                .lock()
                 .map_err(|_| uncertain("repository relevant-entry journal mutex poisoned"))?
                 .validate(&self.root, self.identity);
         }
         #[cfg(unix)]
         {
-            for (index, retained) in self.ancestor_epochs.iter().enumerate() {
+            for (_index, retained) in self.ancestor_epochs.iter().enumerate() {
                 let current = unix_directory_epoch(&retained.directory)?;
                 if current.identity != retained.identity
                     || current.modified_seconds != retained.modified_seconds
@@ -1792,7 +1969,7 @@ impl RetainedRepositoryRootV1 {
                         let _ = std::io::Write::write_fmt(
                             &mut std::io::stderr(),
                             format_args!(
-                                "repository root ancestor witness; ancestor_index={index}; root_path={}; expected_identity={expected_device}:{expected_inode}; observed_identity={observed_device}:{observed_inode}; expected_mtime={}.{:09}; observed_mtime={}.{:09}; expected_ctime={}.{:09}; observed_ctime={}.{:09}\n",
+                                "repository root ancestor witness; ancestor_index={_index}; root_path={}; expected_identity={expected_device}:{expected_inode}; observed_identity={observed_device}:{observed_inode}; expected_mtime={}.{:09}; observed_mtime={}.{:09}; expected_ctime={}.{:09}; observed_ctime={}.{:09}\n",
                                 self.root_path.display(),
                                 retained.modified_seconds,
                                 retained.modified_nanoseconds,
@@ -1869,13 +2046,18 @@ impl RetainedRepositoryRootV1 {
         if before.length != member.length {
             return Err(mismatch("native manifest member length differs"));
         }
-        let limit = member.length.checked_add(1)
+        let limit = member
+            .length
+            .checked_add(1)
             .ok_or_else(|| bound("native manifest member read bound overflowed"))?;
         let mut bytes = Vec::new();
-        (&mut file).take(limit).read_to_end(&mut bytes)
+        (&mut file)
+            .take(limit)
+            .read_to_end(&mut bytes)
             .map_err(|_| uncertain("native manifest member read failed"))?;
         let after = regular_file_snapshot(&file)?;
-        let current = self.open_regular_optional(&path, false)?
+        let current = self
+            .open_regular_optional(&path, false)?
             .ok_or_else(|| unsafe_fs("native manifest member disappeared during read"))?;
         if before != after || regular_file_snapshot(&current)? != before {
             return Err(unsafe_fs("native manifest member changed during read"));
@@ -2084,10 +2266,11 @@ impl RetainedRepositoryRootV1 {
     ) -> Result<Option<RepositoryExclusiveLockV1>, RepositoryDurabilityErrorV1> {
         self.require_stable_path_epoch()?;
         let relative = ValidatedRelativePath::parse(relative, false)?;
-        let file = self.open_regular_optional(&relative, true)?
+        let file = self
+            .open_regular_optional(&relative, true)?
             .ok_or_else(|| not_found("lock file disappeared before try acquisition"))?;
         match file.try_lock() {
-            Ok(()) => {},
+            Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
             Err(_) => return Err(lock_unavailable("native try lock failed")),
         }
@@ -2095,7 +2278,8 @@ impl RetainedRepositoryRootV1 {
         #[cfg(windows)]
         let parent_guards = self.pin_windows_parent(&relative)?;
         let guard = RepositoryExclusiveLockV1 {
-            file: Some(file), snapshot,
+            file: Some(file),
+            snapshot,
             #[cfg(windows)]
             _parent_guards: parent_guards,
         };
@@ -2518,8 +2702,9 @@ fn validate_root_path(path: &Path) -> Result<PathBuf, RepositoryDurabilityErrorV
         ));
     }
     for ancestor in path.ancestors() {
-        let metadata = fs::symlink_metadata(ancestor)
-            .map_err(|error| source_metadata_error_v1("repository root ancestor metadata admission failed", &error))?;
+        let metadata = fs::symlink_metadata(ancestor).map_err(|error| {
+            source_metadata_error_v1("repository root ancestor metadata admission failed", &error)
+        })?;
         if !metadata.is_dir() || metadata.file_type().is_symlink() || metadata_is_reparse(&metadata)
         {
             return Err(unsafe_fs(
@@ -2560,7 +2745,6 @@ fn directory_identity(
     })
 }
 
-
 #[cfg(target_os = "linux")]
 mod linux_path_guard {
     use super::*;
@@ -2589,7 +2773,13 @@ mod linux_path_guard {
                 return None;
             }
             let process = File::from(
-                openat(&proc, std::process::id().to_string(), dir_flags(), Mode::empty()).ok()?,
+                openat(
+                    &proc,
+                    std::process::id().to_string(),
+                    dir_flags(),
+                    Mode::empty(),
+                )
+                .ok()?,
             );
             let fdinfo = File::from(openat(&process, "fdinfo", dir_flags(), Mode::empty()).ok()?);
             Some(Self { process, fdinfo })
@@ -2597,14 +2787,26 @@ mod linux_path_guard {
 
         fn mounts(&self) -> Option<Vec<u8>> {
             let file = File::from(
-                openat(&self.process, "mountinfo", OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW, Mode::empty()).ok()?,
+                openat(
+                    &self.process,
+                    "mountinfo",
+                    OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+                    Mode::empty(),
+                )
+                .ok()?,
             );
             bounded_kernel_read(file)
         }
 
         fn descriptor(&self, fd: i32) -> Option<Vec<u8>> {
             let file = File::from(
-                openat(&self.fdinfo, fd.to_string(), OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW, Mode::empty()).ok()?,
+                openat(
+                    &self.fdinfo,
+                    fd.to_string(),
+                    OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+                    Mode::empty(),
+                )
+                .ok()?,
             );
             bounded_kernel_read(file)
         }
@@ -2616,7 +2818,9 @@ mod linux_path_guard {
 
     fn bounded_kernel_read(file: File) -> Option<Vec<u8>> {
         let mut bytes = Vec::new();
-        file.take((KERNEL_RECORD_LIMIT + 1) as u64).read_to_end(&mut bytes).ok()?;
+        file.take((KERNEL_RECORD_LIMIT + 1) as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
         (bytes.len() <= KERNEL_RECORD_LIMIT).then_some(bytes)
     }
 
@@ -2624,7 +2828,9 @@ mod linux_path_guard {
         let mut found = None;
         for line in std::str::from_utf8(bytes).ok()?.lines() {
             if let Some(value) = line.strip_prefix("mnt_id:") {
-                if found.is_some() { return None; }
+                if found.is_some() {
+                    return None;
+                }
                 found = Some(value.trim().parse().ok()?);
             }
         }
@@ -2644,9 +2850,15 @@ mod linux_path_guard {
         for line in std::str::from_utf8(bytes).ok()?.lines() {
             let (left, right) = line.split_once(" - ")?;
             let fields = left.split_whitespace().collect::<Vec<_>>();
-            if fields.len() < 6 { return None; }
-            if fields[0].parse::<u64>().ok()? != profile.mount { continue; }
-            if found || fields[3] != "/" || fields[4] != "/" { return None; }
+            if fields.len() < 6 {
+                return None;
+            }
+            if fields[0].parse::<u64>().ok()? != profile.mount {
+                continue;
+            }
+            if found || fields[3] != "/" || fields[4] != "/" {
+                return None;
+            }
             let (major, minor) = fields[2].split_once(':')?;
             if major.parse::<u32>().ok()? != rustix::fs::major(profile.device)
                 || minor.parse::<u32>().ok()? != rustix::fs::minor(profile.device)
@@ -2667,19 +2879,30 @@ mod linux_path_guard {
 
     fn node(name: Option<OsString>, directory: File) -> Result<Node, RepositoryDurabilityErrorV1> {
         let identity = directory_identity(&directory)?;
-        Ok(Node { name, directory, identity })
+        Ok(Node {
+            name,
+            directory,
+            identity,
+        })
     }
 
     fn open_child(parent: &File, name: &OsStr) -> Result<File, RepositoryDurabilityErrorV1> {
         openat(parent, name, dir_flags(), Mode::empty())
             .map(File::from)
-            .map_err(|error| source_directory_open_error_v1("repository path component no-follow open failed", error))
+            .map_err(|error| {
+                source_directory_open_error_v1(
+                    "repository path component no-follow open failed",
+                    error,
+                )
+            })
     }
 
     fn probe_chain(path: &Path) -> Result<Vec<Node>, RepositoryDurabilityErrorV1> {
         let slash = open("/", dir_flags(), Mode::empty())
             .map(File::from)
-            .map_err(|error| source_directory_open_error_v1("repository filesystem root open failed", error))?;
+            .map_err(|error| {
+                source_directory_open_error_v1("repository filesystem root open failed", error)
+            })?;
         let mut nodes = vec![node(None, slash)?];
         for part in path.components().skip(1) {
             let name = part.as_os_str();
@@ -2716,7 +2939,9 @@ mod linux_path_guard {
     fn charge_event(charged: &mut usize) -> Result<(), RepositoryDurabilityErrorV1> {
         *charged += MAX_EVENT_CHARGE;
         if *charged > JOURNAL_BUDGET {
-            return Err(uncertain("repository relevant-entry journal drain budget exceeded"));
+            return Err(uncertain(
+                "repository relevant-entry journal drain budget exceeded",
+            ));
         }
         Ok(())
     }
@@ -2726,6 +2951,13 @@ mod linux_path_guard {
         nodes: Vec<Node>,
         watches: BTreeMap<i32, Watch>,
         invalid: Option<RepositoryDurabilityErrorV1>,
+        #[cfg_attr(
+            not(test),
+            allow(
+                dead_code,
+                reason = "The qualified profile is observed by the native profile test"
+            )
+        )]
         profile: Profile,
     }
 
@@ -2740,7 +2972,9 @@ mod linux_path_guard {
     fn watch_records(bytes: &[u8]) -> Option<BTreeMap<i32, (u64, u64)>> {
         let mut result = BTreeMap::new();
         for line in std::str::from_utf8(bytes).ok()?.lines() {
-            if !line.starts_with("inotify ") { continue; }
+            if !line.starts_with("inotify ") {
+                continue;
+            }
             let mut wd = None;
             let mut inode = None;
             let mut device = None;
@@ -2749,80 +2983,135 @@ mod linux_path_guard {
                 match key {
                     "wd" if wd.is_none() => wd = Some(i32::from_str_radix(value, 16).ok()?),
                     "ino" if inode.is_none() => inode = Some(u64::from_str_radix(value, 16).ok()?),
-                    "sdev" if device.is_none() => device = Some(u64::from_str_radix(value, 16).ok()?),
+                    "sdev" if device.is_none() => {
+                        device = Some(u64::from_str_radix(value, 16).ok()?)
+                    }
                     "wd" | "ino" | "sdev" => return None,
                     _ => {}
                 }
             }
-            if result.insert(wd?, (inode?, device?)).is_some() { return None; }
+            if result.insert(wd?, (inode?, device?)).is_some() {
+                return None;
+            }
         }
         Some(result)
     }
 
     impl Journal {
-        fn arm(&mut self, proc: &ProcView, directory: &File, name: Option<&OsStr>) -> Result<(), RepositoryDurabilityErrorV1> {
+        fn arm(
+            &mut self,
+            proc: &ProcView,
+            directory: &File,
+            name: Option<&OsStr>,
+        ) -> Result<(), RepositoryDurabilityErrorV1> {
             let mask = inotify::WatchFlags::ONLYDIR
-                | inotify::WatchFlags::CREATE | inotify::WatchFlags::DELETE
-                | inotify::WatchFlags::MOVED_FROM | inotify::WatchFlags::MOVED_TO
-                | inotify::WatchFlags::MOVE_SELF | inotify::WatchFlags::DELETE_SELF;
-            let wd = inotify::add_watch(&self.fd, format!("/proc/self/fd/{}", directory.as_raw_fd()), mask)
-                .map_err(|_| uncertain("repository relevant-entry watch could not be armed"))?;
-            let metadata = directory.metadata().map_err(|_| uncertain("watched directory metadata unavailable"))?;
+                | inotify::WatchFlags::CREATE
+                | inotify::WatchFlags::DELETE
+                | inotify::WatchFlags::MOVED_FROM
+                | inotify::WatchFlags::MOVED_TO
+                | inotify::WatchFlags::MOVE_SELF
+                | inotify::WatchFlags::DELETE_SELF;
+            let wd = inotify::add_watch(
+                &self.fd,
+                format!("/proc/self/fd/{}", directory.as_raw_fd()),
+                mask,
+            )
+            .map_err(|_| uncertain("repository relevant-entry watch could not be armed"))?;
+            let metadata = directory
+                .metadata()
+                .map_err(|_| uncertain("watched directory metadata unavailable"))?;
             let expected = (metadata.ino(), encoded_device(metadata.dev()));
             let watch = self.watches.entry(wd).or_insert_with(|| Watch {
-                inode: expected.0, device: expected.1, names: BTreeSet::new(),
+                inode: expected.0,
+                device: expected.1,
+                names: BTreeSet::new(),
             });
             if (watch.inode, watch.device) != expected {
-                return Err(unsafe_fs("repository watch descriptor aliases another physical object"));
+                return Err(unsafe_fs(
+                    "repository watch descriptor aliases another physical object",
+                ));
             }
-            if let Some(name) = name { watch.names.insert(name.as_bytes().to_vec()); }
-            let bytes = proc.descriptor(self.fd.as_raw_fd())
+            if let Some(name) = name {
+                watch.names.insert(name.as_bytes().to_vec());
+            }
+            let bytes = proc
+                .descriptor(self.fd.as_raw_fd())
                 .ok_or_else(|| uncertain("repository physical watch correspondence unavailable"))?;
-            let actual = watch_records(&bytes)
-                .ok_or_else(|| uncertain("repository physical watch correspondence unrecognized"))?;
-            if actual.len() != self.watches.len() || self.watches.iter().any(|(wd, w)| actual.get(wd) != Some(&(w.inode, w.device))) {
-                return Err(unsafe_fs("repository watch does not bind the retained physical directory"));
+            let actual = watch_records(&bytes).ok_or_else(|| {
+                uncertain("repository physical watch correspondence unrecognized")
+            })?;
+            if actual.len() != self.watches.len()
+                || self
+                    .watches
+                    .iter()
+                    .any(|(wd, w)| actual.get(wd) != Some(&(w.inode, w.device)))
+            {
+                return Err(unsafe_fs(
+                    "repository watch does not bind the retained physical directory",
+                ));
             }
             Ok(())
         }
 
-        fn classify(&self, wd: i32, flags: inotify::ReadFlags, name: Option<&[u8]>) -> Result<(), RepositoryDurabilityErrorV1> {
+        fn classify(
+            &self,
+            wd: i32,
+            flags: inotify::ReadFlags,
+            name: Option<&[u8]>,
+        ) -> Result<(), RepositoryDurabilityErrorV1> {
             use inotify::ReadFlags as F;
             if flags.intersects(F::QUEUE_OVERFLOW | F::IGNORED | F::UNMOUNT) {
                 return Err(uncertain("repository relevant-entry journal lost coverage"));
             }
-            let watch = self.watches.get(&wd)
-                .ok_or_else(|| uncertain("repository relevant-entry journal returned an unknown watch"))?;
+            let watch = self.watches.get(&wd).ok_or_else(|| {
+                uncertain("repository relevant-entry journal returned an unknown watch")
+            })?;
             if flags.intersects(F::MOVE_SELF | F::DELETE_SELF) {
-                return Err(unsafe_fs("retained repository path directory moved or disappeared"));
+                return Err(unsafe_fs(
+                    "retained repository path directory moved or disappeared",
+                ));
             }
             let namespace = F::CREATE | F::DELETE | F::MOVED_FROM | F::MOVED_TO;
             let known = namespace | F::MOVE_SELF | F::DELETE_SELF | F::ISDIR | F::ATTRIB;
             if flags.bits() & !known.bits() != 0 {
-                return Err(uncertain("repository relevant-entry journal returned unknown events"));
+                return Err(uncertain(
+                    "repository relevant-entry journal returned unknown events",
+                ));
             }
             // ATTRIB alone (including nlink/ctime from sibling directories) is
             // not evidence of a named-edge replacement. Authority file metadata
             // and content/version checks are retained separately.
             if flags.intersects(namespace) {
-                let name = name.ok_or_else(|| uncertain("repository namespace event has no raw name"))?;
+                let name =
+                    name.ok_or_else(|| uncertain("repository namespace event has no raw name"))?;
                 if name.len() > MAX_COMPONENT_BYTES {
-                    return Err(uncertain("repository namespace event exceeds the name bound"));
+                    return Err(uncertain(
+                        "repository namespace event exceeds the name bound",
+                    ));
                 }
                 if watch.names.contains(name) {
-                    return Err(unsafe_fs("repository relevant path entry changed during retained operation"));
+                    return Err(unsafe_fs(
+                        "repository relevant path entry changed during retained operation",
+                    ));
                 }
             }
             Ok(())
         }
 
-        fn remember(&mut self, result: Result<(), RepositoryDurabilityErrorV1>) -> Result<(), RepositoryDurabilityErrorV1> {
-            if let Err(error) = &result { self.invalid = Some(error.clone()); }
+        fn remember(
+            &mut self,
+            result: Result<(), RepositoryDurabilityErrorV1>,
+        ) -> Result<(), RepositoryDurabilityErrorV1> {
+            if let Err(error) = &result {
+                self.invalid = Some(error.clone());
+            }
             result
         }
 
         fn drain(&mut self) -> Result<(), RepositoryDurabilityErrorV1> {
-            if let Some(error) = &self.invalid { return Err(error.clone()); }
+            if let Some(error) = &self.invalid {
+                return Err(error.clone());
+            }
             let result = (|| {
                 let mut buffer = [MaybeUninit::<u8>::uninit(); 4096];
                 let mut reader = inotify::Reader::new(&self.fd, &mut buffer);
@@ -2831,33 +3120,58 @@ mod linux_path_guard {
                     let event = match reader.next() {
                         Ok(event) => event,
                         Err(error) if error == rustix::io::Errno::AGAIN => return Ok(()),
-                        Err(_) => return Err(uncertain("repository relevant-entry journal read failed")),
+                        Err(_) => {
+                            return Err(uncertain("repository relevant-entry journal read failed"))
+                        }
                     };
                     charge_event(&mut charged)?;
-                    self.classify(event.wd(), event.events(), event.file_name().map(|n| n.to_bytes()))?;
+                    self.classify(
+                        event.wd(),
+                        event.events(),
+                        event.file_name().map(|n| n.to_bytes()),
+                    )?;
                 }
             })();
             self.remember(result)
         }
 
-        fn chain(&self, root: &File, identity: PhysicalDirectoryIdentity) -> Result<(), RepositoryDurabilityErrorV1> {
-            let mut current = File::from(open("/", dir_flags(), Mode::empty())
-                .map_err(|error| source_directory_open_error_v1("current repository filesystem root unavailable", error))?);
+        fn chain(
+            &self,
+            root: &File,
+            identity: PhysicalDirectoryIdentity,
+        ) -> Result<(), RepositoryDurabilityErrorV1> {
+            let mut current =
+                File::from(open("/", dir_flags(), Mode::empty()).map_err(|error| {
+                    source_directory_open_error_v1(
+                        "current repository filesystem root unavailable",
+                        error,
+                    )
+                })?);
             for (index, retained) in self.nodes.iter().enumerate() {
-                if index != 0 { current = open_child(&current, retained.name.as_ref().unwrap())?; }
+                if index != 0 {
+                    current = open_child(&current, retained.name.as_ref().unwrap())?;
+                }
                 if directory_identity(&retained.directory)? != retained.identity
                     || directory_identity(&current)? != retained.identity
                 {
-                    return Err(unsafe_fs("repository path no longer names the retained physical chain"));
+                    return Err(unsafe_fs(
+                        "repository path no longer names the retained physical chain",
+                    ));
                 }
             }
             if directory_identity(root)? != identity || directory_identity(&current)? != identity {
-                return Err(unsafe_fs("repository path no longer names the retained physical root"));
+                return Err(unsafe_fs(
+                    "repository path no longer names the retained physical root",
+                ));
             }
             Ok(())
         }
 
-        pub(super) fn validate(&mut self, root: &File, identity: PhysicalDirectoryIdentity) -> Result<(), RepositoryDurabilityErrorV1> {
+        pub(super) fn validate(
+            &mut self,
+            root: &File,
+            identity: PhysicalDirectoryIdentity,
+        ) -> Result<(), RepositoryDurabilityErrorV1> {
             self.drain()?;
             let result = self.chain(root, identity);
             self.remember(result)?;
@@ -2865,28 +3179,61 @@ mod linux_path_guard {
         }
     }
 
-    pub(super) fn capture(path: &Path) -> Result<Option<(File, PhysicalDirectoryIdentity, Journal)>, RepositoryDurabilityErrorV1> {
+    pub(super) fn capture(
+        path: &Path,
+    ) -> Result<Option<(File, PhysicalDirectoryIdentity, Journal)>, RepositoryDurabilityErrorV1>
+    {
         capture_with(path, &mut |_, _| {})
     }
 
-    fn capture_with(path: &Path, hook: &mut impl FnMut(&Path, &OsStr)) -> Result<Option<(File, PhysicalDirectoryIdentity, Journal)>, RepositoryDurabilityErrorV1> {
-        if path.as_os_str().as_bytes().len() > MAX_RELATIVE_PATH_BYTES || path.components().count() > MAX_RELATIVE_COMPONENTS {
+    fn capture_with(
+        path: &Path,
+        hook: &mut impl FnMut(&Path, &OsStr),
+    ) -> Result<Option<(File, PhysicalDirectoryIdentity, Journal)>, RepositoryDurabilityErrorV1>
+    {
+        if path.as_os_str().as_bytes().len() > MAX_RELATIVE_PATH_BYTES
+            || path.components().count() > MAX_RELATIVE_COMPONENTS
+        {
             return Ok(None);
         }
-        let proc = match ProcView::open() { Some(proc) => proc, None => return Ok(None) };
+        let proc = match ProcView::open() {
+            Some(proc) => proc,
+            None => return Ok(None),
+        };
         let probed = probe_chain(path)?;
-        let mounts = match proc.mounts() { Some(mounts) => mounts, None => return Ok(None) };
-        let qualified = match profile(&proc, &probed, &mounts) { Some(profile) => profile, None => return Ok(None) };
-        if proc.mounts().as_deref() != Some(mounts.as_slice()) { return Ok(None); }
+        let mounts = match proc.mounts() {
+            Some(mounts) => mounts,
+            None => return Ok(None),
+        };
+        let qualified = match profile(&proc, &probed, &mounts) {
+            Some(profile) => profile,
+            None => return Ok(None),
+        };
+        if proc.mounts().as_deref() != Some(mounts.as_slice()) {
+            return Ok(None);
+        }
         let fd = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)
             .map_err(|_| uncertain("repository relevant-entry journal unavailable"))?;
-        let mut journal = Journal { fd, nodes: Vec::new(), watches: BTreeMap::new(), invalid: None, profile: qualified };
-        let slash = File::from(open("/", dir_flags(), Mode::empty()).map_err(|error| source_directory_open_error_v1("repository capture root unavailable", error))?);
+        let mut journal = Journal {
+            fd,
+            nodes: Vec::new(),
+            watches: BTreeMap::new(),
+            invalid: None,
+            profile: qualified,
+        };
+        let slash = File::from(open("/", dir_flags(), Mode::empty()).map_err(|error| {
+            source_directory_open_error_v1("repository capture root unavailable", error)
+        })?);
         journal.nodes.push(node(None, slash)?);
         let mut parent_path = PathBuf::from("/");
         for observed in probed.iter().skip(1) {
             let name = observed.name.as_ref().unwrap();
-            let parent = journal.nodes.last().unwrap().directory.try_clone()
+            let parent = journal
+                .nodes
+                .last()
+                .unwrap()
+                .directory
+                .try_clone()
                 .map_err(|_| uncertain("repository parent capability duplication failed"))?;
             journal.arm(&proc, &parent, Some(name))?;
             hook(&parent_path, name);
@@ -2898,13 +3245,20 @@ mod linux_path_guard {
             journal.nodes.push(child);
             parent_path.push(name);
         }
-        let root = journal.nodes.last().unwrap().directory.try_clone()
+        let root = journal
+            .nodes
+            .last()
+            .unwrap()
+            .directory
+            .try_clone()
             .map_err(|_| uncertain("repository root capability duplication failed"))?;
         journal.arm(&proc, &root, None)?;
         if profile(&proc, &journal.nodes, &mounts).is_none()
             || proc.mounts().as_deref() != Some(mounts.as_slice())
         {
-            return Err(uncertain("repository filesystem profile changed during path capture"));
+            return Err(uncertain(
+                "repository filesystem profile changed during path capture",
+            ));
         }
         let identity = directory_identity(&root)?;
         journal.validate(&root, identity)?;
@@ -2912,7 +3266,11 @@ mod linux_path_guard {
     }
 
     #[cfg(test)]
-    pub(super) fn capture_for_test(path: &Path, hook: &mut impl FnMut(&Path, &OsStr)) -> Result<Option<(File, PhysicalDirectoryIdentity, Journal)>, RepositoryDurabilityErrorV1> {
+    pub(super) fn capture_for_test(
+        path: &Path,
+        hook: &mut impl FnMut(&Path, &OsStr),
+    ) -> Result<Option<(File, PhysicalDirectoryIdentity, Journal)>, RepositoryDurabilityErrorV1>
+    {
         capture_with(path, hook)
     }
 
@@ -2942,12 +3300,19 @@ mod linux_path_guard {
 
     #[cfg(test)]
     pub(super) fn profile_for_test(journal: &Journal) -> (u64, u64, usize) {
-        (journal.profile.mount, journal.profile.device, journal.watches.len())
+        (
+            journal.profile.mount,
+            journal.profile.device,
+            journal.watches.len(),
+        )
     }
     #[cfg(test)]
     #[test]
     fn profile_selector_does_not_admit_remote_or_other_root_mounts() {
-        let local = Profile { mount: 34, device: 66306 };
+        let local = Profile {
+            mount: 34,
+            device: 66306,
+        };
         let original = "34 2 259:2 / / rw,noatime - ext4 /dev/test rw\n";
         assert!(ext4_root_mount(original.as_bytes(), local).is_some());
         for other in [
@@ -2963,13 +3328,20 @@ mod linux_path_guard {
         let proc = ProcView::open().unwrap();
         let mounts = proc.mounts().unwrap();
         let nodes = vec![
-            node(None, File::from(open("/", dir_flags(), Mode::empty()).unwrap())).unwrap(),
-            node(Some(OsString::from("proc")), File::from(open("/proc", dir_flags(), Mode::empty()).unwrap())).unwrap(),
+            node(
+                None,
+                File::from(open("/", dir_flags(), Mode::empty()).unwrap()),
+            )
+            .unwrap(),
+            node(
+                Some(OsString::from("proc")),
+                File::from(open("/proc", dir_flags(), Mode::empty()).unwrap()),
+            )
+            .unwrap(),
         ];
         assert!(profile(&proc, &nodes, &mounts).is_none());
         println!("native mixed ext4/procfs chain unqualified; remote/other-root rows are synthetic predicate checks");
     }
-
 }
 
 #[cfg(unix)]
@@ -2988,7 +3360,12 @@ fn retain_unix_ancestor_epochs(
                 Mode::empty(),
             )
             .map(File::from)
-            .map_err(|error| source_directory_open_error_v1("repository root ancestor no-follow open failed", error))?;
+            .map_err(|error| {
+                source_directory_open_error_v1(
+                    "repository root ancestor no-follow open failed",
+                    error,
+                )
+            })?;
             unix_directory_epoch(&directory)
         })
         .collect()
@@ -3277,10 +3654,12 @@ fn open_windows_directory_guard(path: &Path) -> Result<File, RepositoryDurabilit
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
-        .map_err(|error| source_metadata_error_v1("Windows directory could not be pinned", &error))?;
-    let metadata = file
-        .metadata()
-        .map_err(|error| source_metadata_error_v1("Windows pinned directory metadata failed", &error))?;
+        .map_err(|error| {
+            source_metadata_error_v1("Windows directory could not be pinned", &error)
+        })?;
+    let metadata = file.metadata().map_err(|error| {
+        source_metadata_error_v1("Windows pinned directory metadata failed", &error)
+    })?;
     if !metadata.is_dir() || metadata_is_reparse(&metadata) {
         return Err(unsafe_fs("Windows pinned directory is unsafe"));
     }
@@ -3338,7 +3717,11 @@ fn refusal(
     kind: RepositoryDurabilityErrorKindV1,
     detail: &'static str,
 ) -> RepositoryDurabilityErrorV1 {
-    RepositoryDurabilityErrorV1 { kind, detail, native_source_evidence: None }
+    RepositoryDurabilityErrorV1 {
+        kind,
+        detail,
+        native_source_evidence: None,
+    }
 }
 
 // Record only evidence obtained at the same native operation. In particular,
@@ -3351,7 +3734,10 @@ fn with_native_source_evidence_v1(
     error
 }
 
-fn source_metadata_error_v1(detail: &'static str, error: &std::io::Error) -> RepositoryDurabilityErrorV1 {
+fn source_metadata_error_v1(
+    detail: &'static str,
+    error: &std::io::Error,
+) -> RepositoryDurabilityErrorV1 {
     let evidence = if error.kind() == std::io::ErrorKind::NotFound {
         NativeSourceObservationEvidenceV1::Missing
     } else {
@@ -3361,7 +3747,10 @@ fn source_metadata_error_v1(detail: &'static str, error: &std::io::Error) -> Rep
 }
 
 #[cfg(unix)]
-fn source_directory_open_error_v1(detail: &'static str, error: rustix::io::Errno) -> RepositoryDurabilityErrorV1 {
+fn source_directory_open_error_v1(
+    detail: &'static str,
+    error: rustix::io::Errno,
+) -> RepositoryDurabilityErrorV1 {
     let evidence = if error == rustix::io::Errno::NOENT {
         NativeSourceObservationEvidenceV1::Missing
     } else if error == rustix::io::Errno::LOOP || error == rustix::io::Errno::NOTDIR {
@@ -3436,11 +3825,15 @@ mod platform {
     #[cfg(test)]
     impl std::ops::Deref for ObservedDir {
         type Target = Dir;
-        fn deref(&self) -> &Dir { self.0.as_ref().unwrap() }
+        fn deref(&self) -> &Dir {
+            self.0.as_ref().unwrap()
+        }
     }
     #[cfg(test)]
     impl std::ops::DerefMut for ObservedDir {
-        fn deref_mut(&mut self) -> &mut Dir { self.0.as_mut().unwrap() }
+        fn deref_mut(&mut self) -> &mut Dir {
+            self.0.as_mut().unwrap()
+        }
     }
     #[cfg(test)]
     impl Drop for ObservedDir {
@@ -3458,11 +3851,12 @@ mod platform {
     fn duplicate_root(
         root: &RetainedRepositoryRootV1,
     ) -> Result<OwnedFd, RepositoryDurabilityErrorV1> {
-        rustix::io::dup(&root.root)
-            .map_err(|_| with_native_source_evidence_v1(
-            unsafe_fs("retained repository root duplication failed"),
-            NativeSourceObservationEvidenceV1::Unobservable,
-        ))
+        rustix::io::dup(&root.root).map_err(|_| {
+            with_native_source_evidence_v1(
+                unsafe_fs("retained repository root duplication failed"),
+                NativeSourceObservationEvidenceV1::Unobservable,
+            )
+        })
     }
 
     fn open_directory(
@@ -3480,7 +3874,12 @@ mod platform {
                 DIRECTORY_FLAGS,
                 Mode::empty(),
             )
-            .map_err(|error| source_directory_open_error_v1("repository directory component failed no-follow admission", error))?;
+            .map_err(|error| {
+                source_directory_open_error_v1(
+                    "repository directory component failed no-follow admission",
+                    error,
+                )
+            })?;
         }
         Ok(current)
     }
@@ -3548,7 +3947,10 @@ mod platform {
                 Ok(Some(file))
             }
             Err(rustix::io::Errno::NOENT) => Ok(None),
-            Err(error) => Err(source_file_open_error_v1("native source no-follow open failed", error)),
+            Err(error) => Err(source_file_open_error_v1(
+                "native source no-follow open failed",
+                error,
+            )),
         }
     }
 
@@ -3616,10 +4018,16 @@ mod platform {
         let mut result = None;
         while let Some(entry) = stream.read() {
             #[cfg(test)]
-            let entry = if work_object_inject_error(count) { Err(rustix::io::Errno::IO) } else { entry };
+            let entry = if work_object_inject_error(count) {
+                Err(rustix::io::Errno::IO)
+            } else {
+                entry
+            };
             let entry = entry.map_err(|_| uncertain("retained directory listing failed"))?;
             let name = entry.file_name().to_bytes();
-            if name == b"." || name == b".." { continue; }
+            if name == b"." || name == b".." {
+                continue;
+            }
             if count == MAX_DIRECTORY_ENTRIES {
                 return Err(bound("retained directory listing exceeded its entry limit"));
             }
@@ -3634,17 +4042,33 @@ mod platform {
                 .map_err(|_| unsafe_fs("repository directory contains a non-UTF-8 child"))?;
             ValidatedRelativePath::parse(name, false)?;
             #[cfg(test)]
-            let name = if work_object_is_carrier(name) { selected } else { name };
-            if name != selected { continue; }
+            let name = if work_object_is_carrier(name) {
+                selected
+            } else {
+                name
+            };
+            if name != selected {
+                continue;
+            }
             #[cfg(test)]
             work_object_observe("metadata", name);
             let stat = statat(&directory, Path::new(name), AtFlags::SYMLINK_NOFOLLOW)
                 .map_err(|_| uncertain("directory child metadata observation failed"))?;
             let kind = match FileType::from_raw_mode(stat.st_mode) {
-                FileType::RegularFile if stat.st_nlink == 1 => RepositoryDirectoryEntryKindV1::RegularFile,
-                FileType::RegularFile => return Err(unsafe_fs("repository directory contains a hard-linked regular file")),
+                FileType::RegularFile if stat.st_nlink == 1 => {
+                    RepositoryDirectoryEntryKindV1::RegularFile
+                }
+                FileType::RegularFile => {
+                    return Err(unsafe_fs(
+                        "repository directory contains a hard-linked regular file",
+                    ))
+                }
                 FileType::Directory => RepositoryDirectoryEntryKindV1::Directory,
-                _ => return Err(unsafe_fs("repository directory contains a link or special file")),
+                _ => {
+                    return Err(unsafe_fs(
+                        "repository directory contains a link or special file",
+                    ))
+                }
             };
             #[cfg(test)]
             work_object_observe("classified", name);
@@ -3894,7 +4318,9 @@ mod platform {
     #[cfg(test)]
     impl Iterator for ObservedReadDir {
         type Item = std::io::Result<fs::DirEntry>;
-        fn next(&mut self) -> Option<Self::Item> { self.0.as_mut().unwrap().next() }
+        fn next(&mut self) -> Option<Self::Item> {
+            self.0.as_mut().unwrap().next()
+        }
     }
     #[cfg(test)]
     impl Drop for ObservedReadDir {
@@ -4002,7 +4428,12 @@ mod platform {
         {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(source_metadata_error_v1("Windows native source open failed", &error)),
+            Err(error) => {
+                return Err(source_metadata_error_v1(
+                    "Windows native source open failed",
+                    &error,
+                ))
+            }
         };
         regular_file_snapshot(&file)?;
         Ok(Some(file))
@@ -4088,14 +4519,21 @@ mod platform {
             let listing = ObservedReadDir(Some(listing));
             for entry in listing {
                 #[cfg(test)]
-                let entry = if work_object_inject_error(count) { Err(std::io::Error::other("injected listing error")) } else { entry };
+                let entry = if work_object_inject_error(count) {
+                    Err(std::io::Error::other("injected listing error"))
+                } else {
+                    entry
+                };
                 if count == MAX_DIRECTORY_ENTRIES {
                     return Err(bound("retained directory listing exceeded its entry limit"));
                 }
-                let entry = entry.map_err(|_| uncertain("Windows directory entry observation failed"))?;
+                let entry =
+                    entry.map_err(|_| uncertain("Windows directory entry observation failed"))?;
                 count += 1;
                 #[cfg(not(test))]
-                let name = entry.file_name().into_string()
+                let name = entry
+                    .file_name()
+                    .into_string()
                     .map_err(|_| unsafe_fs("repository directory contains a non-UTF-8 child"))?;
                 #[cfg(test)]
                 let name = entry.file_name();
@@ -4104,41 +4542,54 @@ mod platform {
                     Some(true) => {
                         use std::os::windows::ffi::OsStringExt;
                         std::ffi::OsString::from_wide(&[0xd800])
-                    },
+                    }
                     Some(false) => std::ffi::OsString::from("bad\\name"),
                     None => name,
                 };
                 #[cfg(test)]
-                let name = name.into_string()
+                let name = name
+                    .into_string()
                     .map_err(|_| unsafe_fs("repository directory contains a non-UTF-8 child"))?;
                 ValidatedRelativePath::parse(&name, false)?;
                 #[cfg(test)]
                 let carrier = work_object_is_carrier(&name);
                 #[cfg(test)]
                 let name = if carrier { selected.to_owned() } else { name };
-                if name != selected { continue; }
+                if name != selected {
+                    continue;
+                }
                 #[cfg(test)]
                 work_object_observe("metadata", &name);
                 #[cfg(test)]
-                let child_path = if carrier { path.join(selected) } else { entry.path() };
+                let child_path = if carrier {
+                    path.join(selected)
+                } else {
+                    entry.path()
+                };
                 #[cfg(test)]
-                let metadata = fs::symlink_metadata(&child_path)
-                    .map_err(|_| uncertain("Windows directory child metadata observation failed"))?;
+                let metadata = fs::symlink_metadata(&child_path).map_err(|_| {
+                    uncertain("Windows directory child metadata observation failed")
+                })?;
                 #[cfg(not(test))]
-                let metadata = fs::symlink_metadata(entry.path())
-                    .map_err(|_| uncertain("Windows directory child metadata observation failed"))?;
+                let metadata = fs::symlink_metadata(entry.path()).map_err(|_| {
+                    uncertain("Windows directory child metadata observation failed")
+                })?;
                 if metadata.file_type().is_symlink() || metadata_is_reparse(&metadata) {
-                    return Err(unsafe_fs("repository directory contains a link or reparse point"));
+                    return Err(unsafe_fs(
+                        "repository directory contains a link or reparse point",
+                    ));
                 }
                 let kind = if metadata.is_file() {
                     #[cfg(test)]
-                    let child = OpenOptions::new().read(true)
+                    let child = OpenOptions::new()
+                        .read(true)
                         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
                         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                         .open(&child_path)
                         .map_err(|_| unsafe_fs("Windows directory child retained open failed"))?;
                     #[cfg(not(test))]
-                    let child = OpenOptions::new().read(true)
+                    let child = OpenOptions::new()
+                        .read(true)
                         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
                         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                         .open(entry.path())
@@ -4152,13 +4603,16 @@ mod platform {
                 };
                 #[cfg(test)]
                 work_object_observe("classified", &name);
-                result = Some(result.map_or(kind, |old: RepositoryDirectoryEntryKindV1| old.min(kind)));
+                result =
+                    Some(result.map_or(kind, |old: RepositoryDirectoryEntryKindV1| old.min(kind)));
             }
         }
         #[cfg(test)]
         work_object_observe("postcheck", relative.as_str());
         if directory_identity(&directory)? != expected {
-            return Err(unsafe_fs("Windows directory changed identity during listing"));
+            return Err(unsafe_fs(
+                "Windows directory changed identity during listing",
+            ));
         }
         Ok(result)
     }
@@ -4404,26 +4858,39 @@ mod native_listing_race_test;
 mod tests {
     use super::*;
 
-    fn selected_listing(root: &RetainedRepositoryRootV1, name: &str) -> Result<Option<RepositoryDirectoryEntryKindV1>, RepositoryDurabilityErrorV1> {
+    fn selected_listing(
+        root: &RetainedRepositoryRootV1,
+        name: &str,
+    ) -> Result<Option<RepositoryDirectoryEntryKindV1>, RepositoryDurabilityErrorV1> {
         let relative = ValidatedRelativePath::parse("entries", true).unwrap();
         platform::list_selected_child(root, &relative, name)
     }
     fn reset_listing_injection() {
-        WORK_OBJECT_INJECT.with(|injection| *injection.borrow_mut() = WorkObjectInjection::default());
+        WORK_OBJECT_INJECT
+            .with(|injection| *injection.borrow_mut() = WorkObjectInjection::default());
         WORK_OBJECT_OBSERVATIONS.with(|events| events.borrow_mut().clear());
     }
     fn listing_events() -> Vec<(String, String)> {
         WORK_OBJECT_OBSERVATIONS.with(|events| events.borrow().clone())
     }
     fn assert_iterator_dropped(events: &[(String, String)], expect_postcheck: bool) {
-        let drops: Vec<_> = events.iter().enumerate().filter(|(_, event)| event.0 == "iterator-drop").map(|(index, _)| index).collect();
+        let drops: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, event)| event.0 == "iterator-drop")
+            .map(|(index, _)| index)
+            .collect();
         assert_eq!(drops.len(), 1);
-        #[cfg(windows)] {
+        #[cfg(windows)]
+        {
             let postcheck = events.iter().position(|event| event.0 == "postcheck");
             assert_eq!(postcheck.is_some(), expect_postcheck);
-            if let Some(postcheck) = postcheck { assert!(drops[0] < postcheck); }
+            if let Some(postcheck) = postcheck {
+                assert!(drops[0] < postcheck);
+            }
         }
-        #[cfg(unix)] let _ = expect_postcheck;
+        #[cfg(unix)]
+        let _ = expect_postcheck;
     }
 
     #[test]
@@ -4431,15 +4898,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let entries = dir.path().join("entries");
         fs::create_dir(&entries).unwrap();
-        for name in ["first", "second", "third"] { fs::create_dir(entries.join(name)).unwrap(); }
-        let selected = fs::read_dir(&entries).unwrap().next().unwrap().unwrap().file_name().into_string().unwrap();
+        for name in ["first", "second", "third"] {
+            fs::create_dir(entries.join(name)).unwrap();
+        }
+        let selected = fs::read_dir(&entries)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .file_name()
+            .into_string()
+            .unwrap();
         let root = RetainedRepositoryRootV1::open_exact(dir.path()).unwrap();
         reset_listing_injection();
         WORK_OBJECT_INJECT.with(|injection| injection.borrow_mut().error_after_match = true);
         let error = selected_listing(&root, &selected).unwrap_err();
-        assert_eq!(error.kind(), RepositoryDurabilityErrorKindV1::DurabilityUncertain);
+        assert_eq!(
+            error.kind(),
+            RepositoryDurabilityErrorKindV1::DurabilityUncertain
+        );
         let events = listing_events();
-        assert!(events.iter().any(|event| event.0 == "metadata" && event.1 == selected));
+        assert!(events
+            .iter()
+            .any(|event| event.0 == "metadata" && event.1 == selected));
         assert_iterator_dropped(&events, false);
     }
 
@@ -4448,9 +4929,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("entries/selected")).unwrap();
         let root = RetainedRepositoryRootV1::open_exact(dir.path()).unwrap();
-        for (invalid_encoding, expected) in [(true, RepositoryDurabilityErrorKindV1::UnsafeFilesystem), (false, RepositoryDurabilityErrorKindV1::InvalidRelativePath)] {
+        for (invalid_encoding, expected) in [
+            (true, RepositoryDurabilityErrorKindV1::UnsafeFilesystem),
+            (false, RepositoryDurabilityErrorKindV1::InvalidRelativePath),
+        ] {
             reset_listing_injection();
-            WORK_OBJECT_INJECT.with(|injection| injection.borrow_mut().malformed_at = Some((1, invalid_encoding)));
+            WORK_OBJECT_INJECT.with(|injection| {
+                injection.borrow_mut().malformed_at = Some((1, invalid_encoding))
+            });
             let error = selected_listing(&root, "selected").unwrap_err();
             assert_eq!(error.kind(), expected);
             assert_iterator_dropped(&listing_events(), false);
@@ -4462,19 +4948,36 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let entries = dir.path().join("entries");
         fs::create_dir_all(entries.join("selected")).unwrap();
-        for n in 0..4095 { fs::write(entries.join(format!("sibling-{n:04}")), b"").unwrap(); }
+        for n in 0..4095 {
+            fs::write(entries.join(format!("sibling-{n:04}")), b"").unwrap();
+        }
         let root = RetainedRepositoryRootV1::open_exact(dir.path()).unwrap();
         reset_listing_injection();
-        WORK_OBJECT_INJECT.with(|injection| injection.borrow_mut().carrier = Some("sibling-0000".into()));
-        assert_eq!(selected_listing(&root, "selected").unwrap(), Some(RepositoryDirectoryEntryKindV1::Directory));
-        assert_eq!(listing_events().iter().filter(|event| event.0 == "metadata" && event.1 == "selected").count(), 2);
+        WORK_OBJECT_INJECT
+            .with(|injection| injection.borrow_mut().carrier = Some("sibling-0000".into()));
+        assert_eq!(
+            selected_listing(&root, "selected").unwrap(),
+            Some(RepositoryDirectoryEntryKindV1::Directory)
+        );
+        assert_eq!(
+            listing_events()
+                .iter()
+                .filter(|event| event.0 == "metadata" && event.1 == "selected")
+                .count(),
+            2
+        );
         assert_iterator_dropped(&listing_events(), true);
         fs::write(entries.join("extra"), b"").unwrap();
         reset_listing_injection();
         WORK_OBJECT_INJECT.with(|injection| injection.borrow_mut().error_at = Some(4096));
         let error = selected_listing(&root, "selected").unwrap_err();
-        #[cfg(windows)] assert_eq!(error.kind(), RepositoryDurabilityErrorKindV1::BoundExceeded);
-        #[cfg(unix)] assert_eq!(error.kind(), RepositoryDurabilityErrorKindV1::DurabilityUncertain);
+        #[cfg(windows)]
+        assert_eq!(error.kind(), RepositoryDurabilityErrorKindV1::BoundExceeded);
+        #[cfg(unix)]
+        assert_eq!(
+            error.kind(),
+            RepositoryDurabilityErrorKindV1::DurabilityUncertain
+        );
         assert_iterator_dropped(&listing_events(), false);
     }
 
@@ -4487,27 +4990,49 @@ mod tests {
             let selected = entries.join("selected");
             let moved = entries.join("moved-outside-the-listing");
             let moved = dir.path().join(moved.file_name().unwrap());
-            if first_is_directory { fs::create_dir(&selected).unwrap(); } else { fs::write(&selected, b"file").unwrap(); }
+            if first_is_directory {
+                fs::create_dir(&selected).unwrap();
+            } else {
+                fs::write(&selected, b"file").unwrap();
+            }
             fs::write(entries.join("carrier"), b"carrier").unwrap();
             let root = RetainedRepositoryRootV1::open_exact(dir.path()).unwrap();
             reset_listing_injection();
-            WORK_OBJECT_INJECT.with(|injection| injection.borrow_mut().carrier = Some("carrier".into()));
+            WORK_OBJECT_INJECT
+                .with(|injection| injection.borrow_mut().carrier = Some("carrier".into()));
             let (started_tx, started_rx) = std::sync::mpsc::channel();
             let (resumed_tx, resumed_rx) = std::sync::mpsc::channel();
-            WORK_OBJECT_GATE.with(|gate| *gate.borrow_mut() = Some(("classified:selected".into(), started_tx, resumed_rx)));
+            WORK_OBJECT_GATE.with(|gate| {
+                *gate.borrow_mut() = Some(("classified:selected".into(), started_tx, resumed_rx))
+            });
             let worker = std::thread::spawn(move || {
-                started_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                started_rx
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
                 let result = fs::rename(&selected, &moved).and_then(|_| {
-                    if first_is_directory { fs::write(&selected, b"file") } else { fs::create_dir(&selected) }
+                    if first_is_directory {
+                        fs::write(&selected, b"file")
+                    } else {
+                        fs::create_dir(&selected)
+                    }
                 });
                 resumed_tx.send(()).unwrap();
                 result
             });
             let result = selected_listing(&root, "selected");
             worker.join().unwrap().unwrap();
-            assert_eq!(result.unwrap(), Some(RepositoryDirectoryEntryKindV1::RegularFile));
+            assert_eq!(
+                result.unwrap(),
+                Some(RepositoryDirectoryEntryKindV1::RegularFile)
+            );
             let events = listing_events();
-            assert_eq!(events.iter().filter(|event| event.0 == "metadata" && event.1 == "selected").count(), 2);
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|event| event.0 == "metadata" && event.1 == "selected")
+                    .count(),
+                2
+            );
             assert_iterator_dropped(&events, true);
         }
     }
@@ -4746,7 +5271,12 @@ mod tests {
         let project = parent.path().join("project");
         std::fs::create_dir(&project).unwrap();
         let root = RetainedRepositoryRootV1::open_exact(&project).unwrap();
-        let journal = root.linux_journal.as_ref().expect("test requires the positively qualified ext4 profile").lock().unwrap();
+        let journal = root
+            .linux_journal
+            .as_ref()
+            .expect("test requires the positively qualified ext4 profile")
+            .lock()
+            .unwrap();
         let (mount, device, watches) = linux_path_guard::profile_for_test(&journal);
         assert!(mount > 0);
         assert!(watches > 0);
@@ -4766,13 +5296,19 @@ mod tests {
             let ancestor = parent.path().join("ancestor");
             let project = ancestor.join("project");
             std::fs::create_dir_all(&project).unwrap();
-            let target = if link { project.clone() } else { ancestor.clone() };
+            let target = if link {
+                project.clone()
+            } else {
+                ancestor.clone()
+            };
             let parked = parent.path().join("parked");
             let substitute = parent.path().join("substitute");
             std::fs::create_dir(&substitute).unwrap();
             let mut injected = false;
             let result = linux_path_guard::capture_for_test(&project, &mut |directory, name| {
-                if directory.join(name) != target { return; }
+                if directory.join(name) != target {
+                    return;
+                }
                 injected = true;
                 std::fs::rename(&target, &parked).unwrap();
                 if link {
@@ -4784,8 +5320,14 @@ mod tests {
                 }
                 std::fs::rename(&parked, &target).unwrap();
             });
-            assert!(injected, "qualified capture must reach the armed-before-child boundary");
-            assert!(result.is_err(), "restored endpoint identity cannot erase a capture event");
+            assert!(
+                injected,
+                "qualified capture must reach the armed-before-child boundary"
+            );
+            assert!(
+                result.is_err(),
+                "restored endpoint identity cannot erase a capture event"
+            );
         }
     }
 
@@ -4800,30 +5342,57 @@ mod tests {
             let original = project.join(".handbook/state");
             std::fs::create_dir_all(&original).unwrap();
             std::fs::write(original.join("head"), b"original").unwrap();
-            let victim = if role == "ancestor" { ancestor.clone() } else { project.clone() };
+            let victim = if role == "ancestor" {
+                ancestor.clone()
+            } else {
+                project.clone()
+            };
             let parked = parent.path().join("parked");
             let substitute = parent.path().join("substitute");
-            let substituted_project = if role == "ancestor" { substitute.join("project") } else { substitute.clone() };
+            let substituted_project = if role == "ancestor" {
+                substitute.join("project")
+            } else {
+                substitute.clone()
+            };
             std::fs::create_dir_all(substituted_project.join(".handbook/state")).unwrap();
-            std::fs::write(substituted_project.join(".handbook/state/head"), b"substituted").unwrap();
+            std::fs::write(
+                substituted_project.join(".handbook/state/head"),
+                b"substituted",
+            )
+            .unwrap();
             let root = RetainedRepositoryRootV1::open_exact(&project).unwrap();
             assert!(root.linux_journal.is_some());
             let guard = root.retain_tree_guard(".handbook/state", 16).unwrap();
             let mut observed_substitute = false;
             let result = guard.with_stable_path(|path| {
                 std::fs::rename(&victim, &parked).unwrap();
-                if role == "link" { symlink(&substitute, &victim).unwrap(); }
-                else { std::fs::rename(&substitute, &victim).unwrap(); }
+                if role == "link" {
+                    symlink(&substitute, &victim).unwrap();
+                } else {
+                    std::fs::rename(&substitute, &victim).unwrap();
+                }
                 let bytes = std::fs::read(path.join(".handbook/state/head")).unwrap();
                 observed_substitute = bytes == b"substituted";
-                if role == "link" { std::fs::remove_file(&victim).unwrap(); }
-                else { std::fs::rename(&victim, &substitute).unwrap(); }
+                if role == "link" {
+                    std::fs::remove_file(&victim).unwrap();
+                } else {
+                    std::fs::rename(&victim, &substitute).unwrap();
+                }
                 std::fs::rename(&parked, &victim).unwrap();
                 bytes
             });
-            assert!(observed_substitute, "exercise the actual ambient-path consuming window");
-            assert_eq!(result.unwrap_err().kind(), RepositoryDurabilityErrorKindV1::UnsafeFilesystem);
-            assert!(root.require_stable_path_epoch().is_err(), "failure remains sticky after restore");
+            assert!(
+                observed_substitute,
+                "exercise the actual ambient-path consuming window"
+            );
+            assert_eq!(
+                result.unwrap_err().kind(),
+                RepositoryDurabilityErrorKindV1::UnsafeFilesystem
+            );
+            assert!(
+                root.require_stable_path_epoch().is_err(),
+                "failure remains sticky after restore"
+            );
         }
     }
 
@@ -4846,7 +5415,9 @@ mod tests {
                 let barrier = barrier.clone();
                 scope.spawn(move || {
                     barrier.wait();
-                    for _ in 0..3 { assert!(root.require_stable_path_epoch().is_err()); }
+                    for _ in 0..3 {
+                        assert!(root.require_stable_path_epoch().is_err());
+                    }
                 });
             }
             barrier.wait();
@@ -4858,19 +5429,29 @@ mod tests {
     #[test]
     fn linux_guard_native_watch_loss_and_synthetic_failures_remain_uncertain() {
         use rustix::fs::inotify::ReadFlags;
-        for mode in ["native-watch-loss", "synthetic-overflow", "synthetic-budget"] {
+        for mode in [
+            "native-watch-loss",
+            "synthetic-overflow",
+            "synthetic-budget",
+        ] {
             let parent = tempfile::tempdir().unwrap();
             let root = RetainedRepositoryRootV1::open_exact(parent.path()).unwrap();
             {
                 let mut journal = root.linux_journal.as_ref().unwrap().lock().unwrap();
                 match mode {
                     "native-watch-loss" => linux_path_guard::lose_watch_for_test(&mut journal),
-                    "synthetic-overflow" => linux_path_guard::classify_failure_for_test(&mut journal, ReadFlags::QUEUE_OVERFLOW),
+                    "synthetic-overflow" => linux_path_guard::classify_failure_for_test(
+                        &mut journal,
+                        ReadFlags::QUEUE_OVERFLOW,
+                    ),
                     _ => linux_path_guard::budget_failure_for_test(&mut journal),
                 }
             }
             for _ in 0..2 {
-                assert_eq!(root.require_stable_path_epoch().unwrap_err().kind(), RepositoryDurabilityErrorKindV1::DurabilityUncertain);
+                assert_eq!(
+                    root.require_stable_path_epoch().unwrap_err().kind(),
+                    RepositoryDurabilityErrorKindV1::DurabilityUncertain
+                );
             }
             println!("sticky uncertainty: {mode}");
         }
@@ -4882,14 +5463,28 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let root = RetainedRepositoryRootV1::open_exact(parent.path()).unwrap();
         root.write_new_durable("generation.lock", &[]).unwrap();
-        let lock = root.acquire_existing_exclusive_lock_v1("generation.lock").unwrap();
+        let lock = root
+            .acquire_existing_exclusive_lock_v1("generation.lock")
+            .unwrap();
         let original = lock.physical_fingerprint_v1().unwrap();
         lock.validate_at(&root, "generation.lock").unwrap();
-        std::fs::rename(parent.path().join("generation.lock"), parent.path().join("parked.lock")).unwrap();
+        std::fs::rename(
+            parent.path().join("generation.lock"),
+            parent.path().join("parked.lock"),
+        )
+        .unwrap();
         root.write_new_durable("generation.lock", &[]).unwrap();
         assert!(!original.is_empty());
-        assert_eq!(lock.validate_at(&root, "generation.lock").unwrap_err().kind(), RepositoryDurabilityErrorKindV1::UnsafeFilesystem);
+        assert_eq!(
+            lock.validate_at(&root, "generation.lock")
+                .unwrap_err()
+                .kind(),
+            RepositoryDurabilityErrorKindV1::UnsafeFilesystem
+        );
         assert!(parent.path().join("parked.lock").is_file());
-        assert_eq!(std::fs::read(parent.path().join("generation.lock")).unwrap(), b"");
+        assert_eq!(
+            std::fs::read(parent.path().join("generation.lock")).unwrap(),
+            b""
+        );
     }
 }

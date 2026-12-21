@@ -340,7 +340,7 @@ fn malformed_empty_extra_multiple_and_noncanonical_frames_are_process_failures()
         serde_json::to_vec_pretty(&request)
             .unwrap()
             .into_iter()
-            .chain([b'\n'])
+            .chain(*b"\n")
             .collect(),
     ];
     for frame in invalid_frames {
@@ -594,13 +594,13 @@ fn canonical_request_and_result_match_the_shared_cross_crate_vectors() {
     let result = run_request(&request);
     assert_eq!(
         serde_json_canonicalizer::to_vec(&request).unwrap(),
-        (&include_bytes!("vectors/process-request-common-1.0.2.json")[..])
+        include_bytes!("vectors/process-request-common-1.0.2.json")[..]
             .strip_suffix(b"\n")
             .unwrap()
     );
     assert_eq!(
         serde_json_canonicalizer::to_vec(&result).unwrap(),
-        (&include_bytes!("vectors/process-result-common-1.0.2.json")[..])
+        include_bytes!("vectors/process-result-common-1.0.2.json")[..]
             .strip_suffix(b"\n")
             .unwrap()
     );
@@ -613,14 +613,23 @@ fn foreign_version_manifest_and_bundle_are_refused() {
     for other_version in ["1.0.0", "1.0.1"] {
         for (field, prefix) in [
             ("manifest", "handbook.dock.json-schema"),
-            ("implementation_bundle", "handbook.dock.bundle.json-schema-native"),
+            (
+                "implementation_bundle",
+                "handbook.dock.bundle.json-schema-native",
+            ),
         ] {
             let mut request = base.clone();
             request[field]["ref"] = json!(format!("{prefix}@{other_version}"));
             refresh_request_binding(&mut request);
             let result = run_request(&request);
-            assert_eq!(result["refusal_reason"], "input_refused", "{field}@{other_version}");
-            assert_eq!(result["diagnostics"][0]["code"], "handbook.validator.input-malformed");
+            assert_eq!(
+                result["refusal_reason"], "input_refused",
+                "{field}@{other_version}"
+            );
+            assert_eq!(
+                result["diagnostics"][0]["code"],
+                "handbook.validator.input-malformed"
+            );
         }
     }
 }

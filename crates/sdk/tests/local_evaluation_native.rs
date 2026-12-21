@@ -70,8 +70,7 @@ enum NativeFixtureDirectory {
 }
 
 fn retain_native_fixture() -> bool {
-    std::env::var_os("HANDBOOK_NATIVE_FIXTURE_RETAIN").as_deref()
-        == Some(std::ffi::OsStr::new("1"))
+    std::env::var_os("HANDBOOK_NATIVE_FIXTURE_RETAIN").as_deref() == Some(std::ffi::OsStr::new("1"))
 }
 
 impl NativeFixtureDirectory {
@@ -342,12 +341,17 @@ impl Fixture {
             })).unwrap(),
         ).unwrap();
         if retain_native_fixture() {
-            let capture = checkpoint_artifacts.path().join("native-closed-results.jsonl");
+            let capture = checkpoint_artifacts
+                .path()
+                .join("native-closed-results.jsonl");
             std::fs::File::create(&capture).unwrap();
             eprintln!(
                 "native fixture root: {}; handoff: {}; formed records: {}; closed results: {}",
                 root.path().display(),
-                checkpoint_artifacts.path().join("native-fixture-handoff.json").display(),
+                checkpoint_artifacts
+                    .path()
+                    .join("native-fixture-handoff.json")
+                    .display(),
                 checkpoint_artifacts.path().display(),
                 capture.display()
             );
@@ -664,7 +668,12 @@ fn finish(fixture: &Fixture, formed: &Formed) -> LocalEvaluationResultV3 {
         bytes.push(b'\n');
         std::fs::OpenOptions::new()
             .append(true)
-            .open(fixture.checkpoint_artifacts.path().join("native-closed-results.jsonl"))
+            .open(
+                fixture
+                    .checkpoint_artifacts
+                    .path()
+                    .join("native-closed-results.jsonl"),
+            )
             .unwrap()
             .write_all(&bytes)
             .unwrap();
@@ -687,8 +696,12 @@ fn native_fixture_directory_retention() {
         use std::os::unix::fs::MetadataExt;
         std::fs::metadata(&capture).unwrap().ino()
     };
-    std::fs::OpenOptions::new().append(true).open(&capture).unwrap()
-        .write_all(b"capture\n").unwrap();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&capture)
+        .unwrap()
+        .write_all(b"capture\n")
+        .unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -1172,10 +1185,10 @@ fn native_full_pass_violation_and_original_recovery_never_relaunch() {
         // D -> G changes current permission without revising the earlier C or its
         // immutable result. The change uses the public owner establishment route.
         use handbook_contracts::project_admission_governance::{
-            ExpectedDeferredBasisV2, ProjectAdmissionScopeBasisV3,
+            DeferredEstablishmentExecutionV3, DeferredEstablishmentRequestV3,
         };
         use handbook_contracts::project_admission_governance::{
-            DeferredEstablishmentExecutionV3, DeferredEstablishmentRequestV3,
+            ExpectedDeferredBasisV2, ProjectAdmissionScopeBasisV3,
         };
         let ProjectAdmissionScopeBasisV3::DeferredV2(d) = first
             .snapshot
@@ -1569,11 +1582,17 @@ fn native_unknown_availability_is_observed_from_a_private_host_read_failure() {
             .parent()
             .unwrap()
             .join("handbook-docks/handbook.dock.json-schema")
-            .join(if cfg!(all(target_arch = "x86_64", target_os = "windows", target_env = "msvc")) {
-                "1.0.2"
-            } else {
-                "1.0.0"
-            })
+            .join(
+                if cfg!(all(
+                    target_arch = "x86_64",
+                    target_os = "windows",
+                    target_env = "msvc"
+                )) {
+                    "1.0.2"
+                } else {
+                    "1.0.0"
+                },
+            )
             .join(host_target_tuple_v1())
             .join("manifest.json");
         // The private host's actual manifest stays present and unmodified. A
@@ -2308,10 +2327,10 @@ fn native_retained_packet3_acceptance_continuation() {
         );
         let before_g = arm_checkpoints(&handoffs, "retained-actual-g");
         use handbook_contracts::project_admission_governance::{
-            ExpectedDeferredBasisV2, ProjectAdmissionScopeBasisV3,
+            DeferredEstablishmentExecutionV3, DeferredEstablishmentRequestV3,
         };
         use handbook_contracts::project_admission_governance::{
-            DeferredEstablishmentExecutionV3, DeferredEstablishmentRequestV3,
+            ExpectedDeferredBasisV2, ProjectAdmissionScopeBasisV3,
         };
         let ProjectAdmissionScopeBasisV3::DeferredV2(d) = first
             .snapshot
@@ -2455,10 +2474,10 @@ fn native_retained_packet3_acceptance_continuation() {
 fn native_governance_and_revocation_use_untouched_operating_generation() {
     on_stack(|| {
         use handbook_contracts::project_admission_governance::{
-            ExpectedDeferredBasisV2, ProjectAdmissionScopeBasisV3,
+            DeferredEstablishmentExecutionV3, DeferredEstablishmentRequestV3,
         };
         use handbook_contracts::project_admission_governance::{
-            DeferredEstablishmentExecutionV3, DeferredEstablishmentRequestV3,
+            ExpectedDeferredBasisV2, ProjectAdmissionScopeBasisV3,
         };
 
         let _package = InstalledProductionPackage::install();

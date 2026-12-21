@@ -62,7 +62,7 @@ pub(super) fn write_canonical_project_context_yaml(
 }
 
 fn map_authoring_lock_error(
-    repo_root: &Path,
+    _repo_root: &Path,
     error: AuthoringLockError,
 ) -> AuthorProjectContextRefusal {
     match error {

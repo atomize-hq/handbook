@@ -301,6 +301,10 @@ impl<T> RequiredOption<T> {
     }
 }
 
+#[expect(
+    clippy::derivable_impls,
+    reason = "retain Default for any T without requiring T: Default"
+)]
 impl<T> Default for RequiredOption<T> {
     fn default() -> Self {
         Self::Missing

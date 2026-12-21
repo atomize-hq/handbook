@@ -29,13 +29,18 @@ fn exact_manifest_admission_rejects_foreign_and_altered_bytes() {
     let mut foreign_path = base.clone();
     foreign_path["implementation_bundle"]["files"][0]["path"] = serde_json::json!("../foreign");
     let mut oversized_member = base.clone();
-    oversized_member["implementation_bundle"]["files"][0]["length"] = serde_json::json!(64_u64 * 1024 * 1024 + 1);
+    oversized_member["implementation_bundle"]["files"][0]["length"] =
+        serde_json::json!(64_u64 * 1024 * 1024 + 1);
     let mut aggregate = base.clone();
     let mut many = Vec::new();
     for index in 0..5 {
         let mut entry = base["implementation_bundle"]["files"][0].clone();
         entry["path"] = serde_json::json!(format!("bin/member-{index}"));
-        entry["length"] = serde_json::json!(if index == 4 { 1_u64 } else { 64_u64 * 1024 * 1024 });
+        entry["length"] = serde_json::json!(if index == 4 {
+            1_u64
+        } else {
+            64_u64 * 1024 * 1024
+        });
         many.push(entry);
     }
     aggregate["implementation_bundle"]["files"] = serde_json::json!(many);
@@ -49,23 +54,44 @@ fn exact_manifest_admission_rejects_foreign_and_altered_bytes() {
     excessive_count["implementation_bundle"]["files"] = serde_json::json!(files);
     // Each uncommitted document must fail the exact-byte gate before parse;
     // this does not claim independent parser-boundary coverage.
-    for changed in [foreign_target, foreign_path, oversized_member, aggregate, excessive_count] {
-        assert!(admit_native_production_manifest_v1(&serde_json::to_vec(&changed).unwrap()).is_err());
+    for changed in [
+        foreign_target,
+        foreign_path,
+        oversized_member,
+        aggregate,
+        excessive_count,
+    ] {
+        assert!(
+            admit_native_production_manifest_v1(&serde_json::to_vec(&changed).unwrap()).is_err()
+        );
     }
 }
 
 #[test]
 fn sealed_member_admission_refuses_foreign_paths() {
-    let admission = admit_native_production_manifest_v1(crate::registry::production_manifest_bytes_v1()).unwrap();
+    let admission =
+        admit_native_production_manifest_v1(crate::registry::production_manifest_bytes_v1())
+            .unwrap();
     let manifest = crate::registry::production_manifest_v1();
     let bundle = manifest.implementation_bundle();
-    let fingerprint = bundle.bundle_fingerprint().as_str().strip_prefix("sha256:").unwrap();
-    let actual = format!(".handbook/state/dock/local-evaluation-v1/packages/{fingerprint}/{}", bundle.files()[0].path().as_str());
+    let fingerprint = bundle
+        .bundle_fingerprint()
+        .as_str()
+        .strip_prefix("sha256:")
+        .unwrap();
+    let actual = format!(
+        ".handbook/state/dock/local-evaluation-v1/packages/{fingerprint}/{}",
+        bundle.files()[0].path().as_str()
+    );
     let root_dir = tempfile::tempdir().unwrap();
     let root = handbook_engine::RetainedRepositoryRootV1::open_exact(root_dir.path()).unwrap();
     for foreign in [format!("{actual}.other"), "unrelated.bin".to_owned()] {
-        assert!(root.read_native_manifest_member_v1(&admission, &foreign).is_err());
-        assert!(root.write_native_manifest_member_new_durable_v1(&admission, &foreign, b"untrusted").is_err());
+        assert!(root
+            .read_native_manifest_member_v1(&admission, &foreign)
+            .is_err());
+        assert!(root
+            .write_native_manifest_member_new_durable_v1(&admission, &foreign, b"untrusted")
+            .is_err());
     }
     assert_eq!(fs::read_dir(root_dir.path()).unwrap().count(), 0);
 }

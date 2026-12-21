@@ -32,6 +32,10 @@ mod native_dock_source;
 pub mod operation_admission;
 mod operation_claims;
 mod owner_repository;
+#[expect(
+    clippy::result_large_err,
+    reason = "preserve the versioned GovernanceRefusalV1 by-value public contract"
+)]
 pub mod project_admission_governance;
 
 pub use local_contract::*;

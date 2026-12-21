@@ -42,8 +42,7 @@ impl WorkRegistrationCurrentV1<'_> {
     pub(crate) fn validate_current(&self) -> Result<(), LocalAuthorityRefusalV1> {
         self.tree.validate().map_err(fs_error)?;
         self.guard.validate()?;
-        let current =
-            local_check::work_registration_current(self.guard, self.locator, self.basis)?;
+        let current = local_check::work_registration_current(self.guard, self.locator, self.basis)?;
         if current.outcome_fingerprint != self.authority_fingerprint {
             return Err(refuse(
                 "work_authority_changed",
@@ -395,20 +394,38 @@ impl WorkRegistrationAuthorityProofV1 {
         }
         let capture = &self.governance_capture;
         let relation = local_check::validate_captured_governance(capture, claim)?;
-        if self.file(".handbook/admission-governance-project.v2.json")?.as_bytes() != capture.anchor.as_bytes()
-            || self.file(".handbook/admission-governance/v2/initial-positive.started")?.as_bytes()
+        if self
+            .file(".handbook/admission-governance-project.v2.json")?
+            .as_bytes()
+            != capture.anchor.as_bytes()
+            || self
+                .file(".handbook/admission-governance/v2/initial-positive.started")?
+                .as_bytes()
                 != serde_json::from_value::<Vec<u8>>(
-                    crate::parse_schema_json(capture.original.as_bytes()).map_err(codec)?
-                        .get("noncommit").cloned().ok_or_else(|| refuse("work_proof_basis", "Original noncommit preimage missing"))?
-                ).map_err(codec)?
+                    crate::parse_schema_json(capture.original.as_bytes())
+                        .map_err(codec)?
+                        .get("noncommit")
+                        .cloned()
+                        .ok_or_else(|| {
+                            refuse("work_proof_basis", "Original noncommit preimage missing")
+                        })?,
+                )
+                .map_err(codec)?
             || self.file(&receipt.terminal_path)?.as_bytes()
                 != serde_json::from_value::<Vec<u8>>(
-                    crate::parse_schema_json(capture.original.as_bytes()).map_err(codec)?
-                        .get("terminal").cloned().ok_or_else(|| refuse("work_proof_basis", "Exact terminal missing"))?
-                ).map_err(codec)?
+                    crate::parse_schema_json(capture.original.as_bytes())
+                        .map_err(codec)?
+                        .get("terminal")
+                        .cloned()
+                        .ok_or_else(|| refuse("work_proof_basis", "Exact terminal missing"))?,
+                )
+                .map_err(codec)?
             || DefinitionFingerprint::from_bytes(&relation).as_str() != basis.relation_fingerprint
         {
-            return Err(refuse("work_proof_basis", "Captured native owner evidence differs from fixed original dependencies"));
+            return Err(refuse(
+                "work_proof_basis",
+                "Captured native owner evidence differs from fixed original dependencies",
+            ));
         }
         self.relation_kind()?;
         Ok(())
@@ -418,7 +435,12 @@ impl WorkRegistrationAuthorityProofV1 {
         &self,
     ) -> Result<WorkRegistrationRelationKindV1, LocalAuthorityRefusalV1> {
         let capture = &self.governance_capture;
-        let claim = &self.locator.predecessor.charter.binding.initialization_claim;
+        let claim = &self
+            .locator
+            .predecessor
+            .charter
+            .binding
+            .initialization_claim;
         let relation = local_check::validate_captured_governance(capture, claim)?;
         let value = crate::parse_schema_json(&relation).map_err(codec)?;
         let object = value.as_object().ok_or_else(|| {
@@ -580,10 +602,15 @@ impl WorkRegistrationAuthorityProofV1 {
             }
         }
         let capture = &self.governance_capture;
-        let claim = &self.locator.predecessor.charter.binding.initialization_claim;
+        let claim = &self
+            .locator
+            .predecessor
+            .charter
+            .binding
+            .initialization_claim;
         let relation = local_check::validate_captured_governance(capture, claim)?;
         if fingerprint("handbook.local-check-governance-observation@2.0.0", capture)?
-                != self.basis.governance_tree_fingerprint
+            != self.basis.governance_tree_fingerprint
             || DefinitionFingerprint::from_bytes(&relation).as_str()
                 != self.basis.relation_fingerprint
         {
@@ -602,9 +629,17 @@ impl WorkRegistrationAuthorityProofV1 {
 fn capture_selected_governance_proof(
     guard: &OperatingGuard,
 ) -> Result<local_check::GovernanceAuthorityCaptureV1, LocalAuthorityRefusalV1> {
-    let capture = guard.governance.get()
-        .ok_or_else(|| refuse("governance_capture", "Guarded current capture must precede Work"))?
-        .as_ref().map_err(Clone::clone)?;
+    let capture = guard
+        .governance
+        .get()
+        .ok_or_else(|| {
+            refuse(
+                "governance_capture",
+                "Guarded current capture must precede Work",
+            )
+        })?
+        .as_ref()
+        .map_err(Clone::clone)?;
     Ok(capture.0.clone())
 }
 

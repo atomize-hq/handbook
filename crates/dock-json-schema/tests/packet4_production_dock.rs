@@ -68,22 +68,23 @@ fn production_executable_bytes() -> &'static [u8] {
         .get_or_init(|| {
             let bytes = if let Some(path) = std::env::var_os("HANDBOOK_PACKET2_VALIDATOR_EXE") {
                 let bytes = fs::read(path).expect("read retained production validator");
-                let (expected_length, expected_sha256) =
-                    match env!("HANDBOOK_DOCK_JSON_SCHEMA_TARGET") {
-                        "x86_64-pc-windows-msvc" => (
-                            9_595_904,
-                            "sha256:75b48edbf090b176c41e9a7075360289cba75ab64e2ab50c137690f18107b874",
-                        ),
-                        "aarch64-apple-darwin" => (
-                            13_491_920,
-                            "sha256:f78b9e378cfd0c5d086994ef2d49325bd4120b688b27c26a83981fb24ce8188f",
-                        ),
-                        "x86_64-unknown-linux-gnu" => (
-                            37_057_976,
-                            "sha256:e54dc2fcbcc3aee569bfa874e80670e0afbfed1fc6c70854fe2d84bb6d231519",
-                        ),
-                        target => panic!("unsupported retained validator target: {target}"),
-                    };
+                let (expected_length, expected_sha256) = match env!(
+                    "HANDBOOK_DOCK_JSON_SCHEMA_TARGET"
+                ) {
+                    "x86_64-pc-windows-msvc" => (
+                        9_595_904,
+                        "sha256:75b48edbf090b176c41e9a7075360289cba75ab64e2ab50c137690f18107b874",
+                    ),
+                    "aarch64-apple-darwin" => (
+                        13_491_920,
+                        "sha256:f78b9e378cfd0c5d086994ef2d49325bd4120b688b27c26a83981fb24ce8188f",
+                    ),
+                    "x86_64-unknown-linux-gnu" => (
+                        37_057_976,
+                        "sha256:e54dc2fcbcc3aee569bfa874e80670e0afbfed1fc6c70854fe2d84bb6d231519",
+                    ),
+                    target => panic!("unsupported retained validator target: {target}"),
+                };
                 assert_eq!(bytes.len(), expected_length);
                 assert_eq!(
                     format!("sha256:{:x}", sha2::Sha256::digest(&bytes)),

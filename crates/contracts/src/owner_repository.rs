@@ -2848,12 +2848,14 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 fn hex_decode(value: &str) -> Result<Vec<u8>, ContractOwnerRepositoryErrorV1> {
-    if value.len() % 2 != 0 || value.len() > 4096 || !value.is_ascii() {
+    if !value.len().is_multiple_of(2) || value.len() > 4096 || !value.is_ascii() {
         return Err(substituted("definition cursor encoding is malformed"));
     }
     value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             let high = hex_nibble(pair[0])?;
             let low = hex_nibble(pair[1])?;
@@ -2971,4 +2973,24 @@ const fn unsafe_fs(detail: &'static str) -> ContractOwnerRepositoryErrorV1 {
 }
 const fn bound(detail: &'static str) -> ContractOwnerRepositoryErrorV1 {
     repository_error(ContractOwnerRepositoryErrorKindV1::BoundExceeded, detail)
+}
+
+#[cfg(test)]
+mod cursor_hex_tests {
+    use super::{hex_decode, ContractOwnerRepositoryErrorKindV1};
+
+    #[test]
+    fn cursor_hex_accepts_exact_bytes_and_refuses_malformed_input() {
+        assert_eq!(hex_decode("").unwrap(), Vec::<u8>::new());
+        assert_eq!(hex_decode("000a7fff").unwrap(), [0, 10, 127, 255]);
+        assert_eq!(hex_decode(&"00".repeat(2048)).unwrap().len(), 2048);
+        for input in ["0", "00f", "0A", "g0", "é", &"00".repeat(2049)] {
+            let error = hex_decode(input).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                ContractOwnerRepositoryErrorKindV1::RecordSubstituted
+            );
+            assert_eq!(error.detail(), "definition cursor encoding is malformed");
+        }
+    }
 }

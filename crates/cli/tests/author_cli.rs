@@ -133,6 +133,11 @@ fn with_project_context_now_utc<T>(value: &str, action: impl FnOnce() -> T) -> T
 
 fn legacy_authoring_fixture_repo() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
+    populate_legacy_authoring_fixture(dir)
+}
+
+fn populate_legacy_authoring_fixture(dir: tempfile::TempDir) -> tempfile::TempDir {
+    fs::create_dir(dir.path().join(".git")).expect("fixture git root");
     for descriptor in handbook_engine::canonical_artifact_descriptors()
         .iter()
         .filter(|descriptor| descriptor.setup_scaffolded)
@@ -174,15 +179,16 @@ fn write_valid_selected_project_context(repo_root: &Path) {
 
 #[cfg(unix)]
 fn expected_project_context_markdown_from_yaml() -> String {
-    let input = handbook_sdk::parse_project_context_input_yaml(valid_project_context_inputs_yaml())
-        .expect("parse project-context yaml");
+    let decisions = handbook_engine::resolve_shipped_profile_decisions(".")
+        .expect("selected Project Context decisions");
+    let input = handbook_engine::parse_canonical_project_context(
+        &decisions,
+        valid_project_context_inputs_yaml().as_bytes(),
+    )
+    .expect("parse project-context yaml");
     String::from_utf8(
-        handbook_engine::serialize_canonical_project_context(
-            &handbook_engine::resolve_shipped_profile_decisions(".")
-                .expect("selected Project Context decisions"),
-            &input,
-        )
-        .expect("serialize canonical Project Context"),
+        handbook_engine::serialize_canonical_project_context(&decisions, &input)
+            .expect("serialize canonical Project Context"),
     )
     .expect("canonical Project Context UTF-8")
 }
@@ -204,6 +210,85 @@ fn valid_structured_inputs_yaml() -> String {
         "consumer:\n  kind: agent\n  id: handbook-charter-intake\n  version: \"1.0\"\nprompt_event_refs: []\nfinalized_at_utc: \"2026-07-20T00:00:00Z\"\nexpected_current_fingerprint: null\n",
     );
     document
+}
+
+#[test]
+fn authoring_fixture_stays_inside_nearest_git_root() {
+    fn ancestor_snapshot(root: &Path, fixture: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
+        fn visit(
+            root: &Path,
+            path: &Path,
+            fixture: &Path,
+            entries: &mut BTreeMap<String, Option<Vec<u8>>>,
+        ) {
+            for entry in fs::read_dir(path).expect("read ancestor directory") {
+                let path = entry.expect("ancestor entry").path();
+                if path == fixture {
+                    continue;
+                }
+                let metadata = fs::symlink_metadata(&path).expect("ancestor metadata");
+                let name = path
+                    .strip_prefix(root)
+                    .expect("ancestor relative path")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if metadata.is_dir() {
+                    entries.insert(name, None);
+                    visit(root, &path, fixture, entries);
+                } else {
+                    assert!(metadata.is_file(), "unexpected ancestor entry {path:?}");
+                    entries.insert(name, Some(fs::read(path).expect("ancestor file")));
+                }
+            }
+        }
+
+        let mut entries = BTreeMap::new();
+        visit(root, root, fixture, &mut entries);
+        entries
+    }
+
+    let ancestor = tempfile::tempdir().expect("owned ancestor");
+    fs::create_dir(ancestor.path().join(".git")).expect("ancestor git root");
+    write_file(
+        &ancestor.path().join(".git/sentinel"),
+        "ancestor git marker\n",
+    );
+    write_file(&ancestor.path().join("sentinel.txt"), "ancestor data\n");
+    let fixture = populate_legacy_authoring_fixture(
+        tempfile::Builder::new()
+            .prefix("fixture-")
+            .tempdir_in(ancestor.path())
+            .expect("nested fixture"),
+    );
+    let inputs = fixture.path().join("charter-inputs.yaml");
+    write_file(&inputs, &valid_structured_inputs_yaml());
+    let before = ancestor_snapshot(ancestor.path(), fixture.path());
+
+    let output = run_in(
+        fixture.path(),
+        &[
+            "author",
+            "charter",
+            "--mode",
+            "guided-adaptive",
+            "--from-inputs",
+            inputs.to_str().expect("UTF-8 input path"),
+            "--legacy-json",
+        ],
+    );
+    assert!(output.status.success(), "{}", stdout(&output));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).expect("author JSON");
+    assert_eq!(result["status"], "succeeded");
+    let candidate = result["candidate_ref"].as_str().expect("candidate ref");
+    assert!(Path::new(candidate)
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_))));
+    assert!(fixture
+        .path()
+        .join(".handbook/evidence/charter")
+        .join(candidate)
+        .is_file());
+    assert_eq!(ancestor_snapshot(ancestor.path(), fixture.path()), before);
 }
 
 #[test]
@@ -608,6 +693,12 @@ fn project_context_stdin_inputs_refuse_when_yaml_is_malformed() {
 #[test]
 fn project_context_file_inputs_succeed() {
     let dir = legacy_authoring_fixture_repo();
+    let setup = run_in(dir.path(), &["setup"]);
+    assert!(
+        dir.path().join(".handbook").is_dir(),
+        "setup must create the system root: {}",
+        stdout(&setup)
+    );
     let inputs_path = dir.path().join("project-context-inputs.yaml");
     write_file(&inputs_path, valid_project_context_inputs_yaml());
 
@@ -633,9 +724,12 @@ fn project_context_file_inputs_succeed() {
     assert!(out.contains("MODE: structured_inputs_file"), "{out}");
     assert!(out.contains("SOURCE: "), "{out}");
     let expected_yaml = expected_project_context_markdown_from_yaml();
-    let record =
-        handbook_sdk::parse_project_context_input_yaml(valid_project_context_inputs_yaml())
-            .unwrap();
+    let decisions = handbook_engine::resolve_shipped_profile_decisions(".").unwrap();
+    let record = handbook_engine::parse_canonical_project_context(
+        &decisions,
+        valid_project_context_inputs_yaml().as_bytes(),
+    )
+    .unwrap();
     let rendered = handbook_engine::render_project_context_markdown(&record).unwrap();
     assert!(
         out.contains(&format!("BYTES WRITTEN: {}", expected_yaml.len())),
@@ -660,6 +754,34 @@ fn project_context_file_inputs_succeed() {
         fs::read_to_string(dir.path().join(".handbook/project/context.yaml"))
             .expect("project context"),
         expected_yaml
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn project_context_author_refuses_to_overwrite_valid_selected_truth() {
+    let dir = legacy_authoring_fixture_repo();
+    write_valid_selected_project_context(dir.path());
+    let selected = dir.path().join(".handbook/project/context.yaml");
+    let before = fs::read(&selected).expect("selected Project Context");
+    let inputs = dir.path().join("project-context-inputs.yaml");
+    write_file(&inputs, valid_project_context_inputs_yaml());
+
+    let output = run_in(
+        dir.path(),
+        &[
+            "author",
+            "project-context",
+            "--from-inputs",
+            inputs.to_str().expect("UTF-8 path"),
+        ],
+    );
+
+    assert!(!output.status.success(), "{}", stdout(&output));
+    assert!(stdout(&output).contains("CATEGORY: ExistingCanonicalTruth"));
+    assert_eq!(
+        fs::read(&selected).expect("Project Context after author"),
+        before
     );
 }
 

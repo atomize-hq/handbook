@@ -12,6 +12,15 @@ pub use crate::resolver::{
     ResolverResult as PacketResolutionView, C04_RESULT_VERSION,
 };
 
+/// Projects an existing Flow result using the ordinary SDK mapping for rendering tests.
+#[cfg(feature = "flow-rendering-test-support")]
+#[doc(hidden)]
+pub fn project_flow_result_for_rendering(
+    result: handbook_flow::ResolverResult,
+) -> PacketResolutionView {
+    crate::resolver::project_flow_result(result)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GeneratePacketRequest {
     packet_id: String,

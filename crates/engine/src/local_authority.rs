@@ -20,7 +20,6 @@ mod fixed_profile_tests;
 pub const LOCAL_OPERATING_RULE_V1: &str = "handbook.operating.local-initial@1.0.0";
 const BASE: &str = ".handbook/local-operating/v1";
 const HEAD: &str = ".handbook/local-operating/v1/current.json";
-const SCOPE_CURRENT: &str = ".handbook/admission-governance/v2/scope-current.json";
 const MAX: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -807,10 +806,14 @@ fn read_current(
         ));
     }
     local_charter::resolve_current_retained(root, &locator.charter)?;
-    let (_, relation, _) = guard.governance.get_or_init(|| {
-        capture_governance_current_guarded(&guard.initialization, &guard.governance_claim)
-    }).as_ref().map_err(Clone::clone)?;
-    if DefinitionFingerprint::from_bytes(&relation).as_str()
+    let (_, relation, _) = guard
+        .governance
+        .get_or_init(|| {
+            capture_governance_current_guarded(&guard.initialization, &guard.governance_claim)
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
+    if DefinitionFingerprint::from_bytes(relation).as_str()
         != outcome.governance_relation_fingerprint
     {
         return Err(refuse("governance_currentness", "current admission relation differs from the retained initial basis; reprepare dependent use"));
@@ -850,104 +853,225 @@ fn capture_governance_current_guarded(
 ) -> Result<(local_check::GovernanceAuthorityCaptureV1, Vec<u8>, String), LocalAuthorityRefusalV1> {
     guard.validate().map_err(fs_error)?;
     if !guard.observe_native_claim(claim).map_err(fs_error)? {
-        return Err(refuse("governance_capture", "Exact original claim required"));
+        return Err(refuse(
+            "governance_capture",
+            "Exact original claim required",
+        ));
     }
     let root = guard.root();
-    if root.read_regular_bounded(".handbook/admission-governance/v2/inflight.json", 16 * 1024 * 1024)
-        .map_err(fs_error)? != RepositoryReadV1::Absent
+    if root
+        .read_regular_bounded(
+            ".handbook/admission-governance/v2/inflight.json",
+            16 * 1024 * 1024,
+        )
+        .map_err(fs_error)?
+        != RepositoryReadV1::Absent
     {
-        return Err(refuse("governance_pending", "Resolve the exact original governance attempt first"));
+        return Err(refuse(
+            "governance_pending",
+            "Resolve the exact original governance attempt first",
+        ));
     }
     let anchor = found(root, ".handbook/admission-governance-project.v2.json")?;
     let anchor_value: serde_json::Value = decode(&anchor)?;
-    let locator = anchor_value.get("locator").ok_or_else(|| refuse("governance_capture", "Original owner locator missing"))?;
-    let key = locator.get("request").and_then(|request| request.get("request_key"))
-        .and_then(serde_json::Value::as_str).ok_or_else(|| refuse("governance_capture", "Original request key missing"))?;
-    let initial_id = fingerprint("handbook.s06-request-key@1", &("initial-d", claim.claim_fingerprint(), key))?;
-    let initial_id = initial_id.strip_prefix("sha256:").ok_or_else(|| refuse("governance_capture", "Original request identity differs"))?;
-    let governance_lock_fingerprint = root.existing_lock_physical_fingerprint_v1(".handbook/admission-governance.lock").map_err(fs_error)?;
+    let locator = anchor_value
+        .get("locator")
+        .ok_or_else(|| refuse("governance_capture", "Original owner locator missing"))?;
+    let key = locator
+        .get("request")
+        .and_then(|request| request.get("request_key"))
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| refuse("governance_capture", "Original request key missing"))?;
+    let initial_id = fingerprint(
+        "handbook.s06-request-key@1",
+        &("initial-d", claim.claim_fingerprint(), key),
+    )?;
+    let initial_id = initial_id
+        .strip_prefix("sha256:")
+        .ok_or_else(|| refuse("governance_capture", "Original request identity differs"))?;
+    let governance_lock_fingerprint = root
+        .existing_lock_physical_fingerprint_v1(".handbook/admission-governance.lock")
+        .map_err(fs_error)?;
     let (database, _) = crate::retained_database::open_governance_database(guard, claim, "recover")
         .map_err(|error| refuse("governance_capture", &error.to_string()))?;
-    database.recover().map_err(|error| refuse("governance_capture", &error.to_string()))?;
-    let (version, root_bytes, current, original, selected_original) = database.with_current(|view| -> Result<_, LocalAuthorityRefusalV1> {
-        let root_bytes = view.get("governance/root").map_err(|error| refuse("governance_capture", &error.to_string()))?
-            .ok_or_else(|| refuse("governance_capture", "Governance root missing"))?;
-        let current = view.get("governance/current/contracts.evidence-freshness-policy/root")
-            .map_err(|error| refuse("governance_capture", &error.to_string()))?
-            .ok_or_else(|| refuse("governance_capture", "Current governance missing"))?;
-        let current_value: serde_json::Value = decode(&current)?;
-        let operation = current_value.get("operation").and_then(serde_json::Value::as_str)
-            .ok_or_else(|| refuse("governance_capture", "Exact selected operation required"))?;
-        let selected_id = current_value.get("id").and_then(serde_json::Value::as_str)
-            .ok_or_else(|| refuse("governance_capture", "Exact selected identity required"))?;
-        if selected_id.len() != 64 || !selected_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || !matches!(operation, "initial-d" | "deferred-g")
-            || (operation == "initial-d" && selected_id != initial_id)
-        {
-            return Err(refuse("governance_capture", "Supported exact deferred lineage required"));
-        }
-        let original = view.get(&format!("governance/request/{initial_id}"))
-            .map_err(|error| refuse("governance_capture", &error.to_string()))?
-            .ok_or_else(|| refuse("governance_capture", "Exact initial original missing"))?;
-        let selected_original = if operation == "deferred-g" {
-            Some(view.get(&format!("governance/request/{selected_id}"))
+    database
+        .recover()
+        .map_err(|error| refuse("governance_capture", &error.to_string()))?;
+    let (version, root_bytes, current, original, selected_original) = database
+        .with_current(|view| -> Result<_, LocalAuthorityRefusalV1> {
+            let root_bytes = view
+                .get("governance/root")
                 .map_err(|error| refuse("governance_capture", &error.to_string()))?
-                .ok_or_else(|| refuse("governance_capture", "Exact selected original missing"))?)
-        } else { None };
-        Ok((view.version().clone(), root_bytes, current, original, selected_original))
-    }).map_err(|error| refuse("governance_capture", &error.to_string()))??;
-    let observation = database.reconcile_evidence(
-        claim.claim_fingerprint(), Some(&format!("governance/original/{initial_id}")),
-    ).map_err(|error| refuse("governance_capture", &error.to_string()))?;
+                .ok_or_else(|| refuse("governance_capture", "Governance root missing"))?;
+            let current = view
+                .get("governance/current/contracts.evidence-freshness-policy/root")
+                .map_err(|error| refuse("governance_capture", &error.to_string()))?
+                .ok_or_else(|| refuse("governance_capture", "Current governance missing"))?;
+            let current_value: serde_json::Value = decode(&current)?;
+            let operation = current_value
+                .get("operation")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| refuse("governance_capture", "Exact selected operation required"))?;
+            let selected_id = current_value
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| refuse("governance_capture", "Exact selected identity required"))?;
+            if selected_id.len() != 64
+                || !selected_id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                || !matches!(operation, "initial-d" | "deferred-g")
+                || (operation == "initial-d" && selected_id != initial_id)
+            {
+                return Err(refuse(
+                    "governance_capture",
+                    "Supported exact deferred lineage required",
+                ));
+            }
+            let original = view
+                .get(&format!("governance/request/{initial_id}"))
+                .map_err(|error| refuse("governance_capture", &error.to_string()))?
+                .ok_or_else(|| refuse("governance_capture", "Exact initial original missing"))?;
+            let selected_original = if operation == "deferred-g" {
+                Some(
+                    view.get(&format!("governance/request/{selected_id}"))
+                        .map_err(|error| refuse("governance_capture", &error.to_string()))?
+                        .ok_or_else(|| {
+                            refuse("governance_capture", "Exact selected original missing")
+                        })?,
+                )
+            } else {
+                None
+            };
+            Ok((
+                view.version().clone(),
+                root_bytes,
+                current,
+                original,
+                selected_original,
+            ))
+        })
+        .map_err(|error| refuse("governance_capture", &error.to_string()))??;
+    let observation = database
+        .reconcile_evidence(
+            claim.claim_fingerprint(),
+            Some(&format!("governance/original/{initial_id}")),
+        )
+        .map_err(|error| refuse("governance_capture", &error.to_string()))?;
     if observation.at != version {
-        return Err(refuse("governance_currentness", "Selected governance changed during capture"));
+        return Err(refuse(
+            "governance_currentness",
+            "Selected governance changed during capture",
+        ));
     }
-    let evidence = observation.original.ok_or_else(|| refuse("governance_capture", "Native original evidence missing"))?;
+    let evidence = observation
+        .original
+        .ok_or_else(|| refuse("governance_capture", "Native original evidence missing"))?;
     if evidence.evidence.payload != original {
-        return Err(refuse("governance_capture", "Native original payload differs from selected exact bytes"));
+        return Err(refuse(
+            "governance_capture",
+            "Native original payload differs from selected exact bytes",
+        ));
     }
     let transition = if let Some(selected) = selected_original {
         let selected_value: serde_json::Value = decode(&selected)?;
-        let selected_id = selected_value.get("id").and_then(serde_json::Value::as_str)
+        let selected_id = selected_value
+            .get("id")
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| refuse("governance_capture", "Selected original identity missing"))?;
-        let selected_observation = database.reconcile_evidence(
-            claim.claim_fingerprint(), Some(&format!("governance/original/{selected_id}")),
-        ).map_err(|error| refuse("governance_capture", &error.to_string()))?;
+        let selected_observation = database
+            .reconcile_evidence(
+                claim.claim_fingerprint(),
+                Some(&format!("governance/original/{selected_id}")),
+            )
+            .map_err(|error| refuse("governance_capture", &error.to_string()))?;
         if selected_observation.at != version {
-            return Err(refuse("governance_currentness", "Selected governance changed during capture"));
+            return Err(refuse(
+                "governance_currentness",
+                "Selected governance changed during capture",
+            ));
         }
-        let selected_evidence = selected_observation.original
-            .ok_or_else(|| refuse("governance_capture", "Selected native original evidence missing"))?;
+        let selected_evidence = selected_observation.original.ok_or_else(|| {
+            refuse(
+                "governance_capture",
+                "Selected native original evidence missing",
+            )
+        })?;
         if selected_evidence.evidence.payload != selected {
-            return Err(refuse("governance_capture", "Selected native payload differs from exact owner record"));
+            return Err(refuse(
+                "governance_capture",
+                "Selected native payload differs from exact owner record",
+            ));
         }
         let metadata = serde_json::json!({"scope":selected_evidence.evidence.scope,
             "binding":selected_evidence.evidence.binding,"previous":selected_evidence.evidence.previous});
-        Some((String::from_utf8(selected).map_err(codec)?,
+        Some((
+            String::from_utf8(selected).map_err(codec)?,
             serde_json::json!({"reference":selected_evidence.reference,
-                "outcome":selected_evidence.outcome,"evidence":metadata})))
-    } else { None };
+                "outcome":selected_evidence.outcome,"evidence":metadata}),
+        ))
+    } else {
+        None
+    };
     let original_value: serde_json::Value = decode(&original)?;
     let terminal: Vec<u8> = serde_json::from_value(
-        original_value.get("terminal").cloned().ok_or_else(|| refuse("governance_capture", "Owner terminal missing"))?,
-    ).map_err(codec)?;
+        original_value
+            .get("terminal")
+            .cloned()
+            .ok_or_else(|| refuse("governance_capture", "Owner terminal missing"))?,
+    )
+    .map_err(codec)?;
     let noncommit: Vec<u8> = serde_json::from_value(
-        original_value.get("noncommit").cloned().ok_or_else(|| refuse("governance_capture", "Original noncommit preimage missing"))?,
-    ).map_err(codec)?;
-    if root.read_regular_bounded(".handbook/admission-governance/v2/initial-noncommit.prepared", MAX).map_err(fs_error)? != RepositoryReadV1::Absent
-        || root.read_regular_bounded(".handbook/admission-governance/v2/initial-positive.started", MAX).map_err(fs_error)? != RepositoryReadV1::Found(noncommit)
-        || root.read_regular_bounded(".handbook/admission-governance/v2/initial-noncommit.json", MAX).map_err(fs_error)? != RepositoryReadV1::Absent
+        original_value
+            .get("noncommit")
+            .cloned()
+            .ok_or_else(|| refuse("governance_capture", "Original noncommit preimage missing"))?,
+    )
+    .map_err(codec)?;
+    if root
+        .read_regular_bounded(
+            ".handbook/admission-governance/v2/initial-noncommit.prepared",
+            MAX,
+        )
+        .map_err(fs_error)?
+        != RepositoryReadV1::Absent
+        || root
+            .read_regular_bounded(
+                ".handbook/admission-governance/v2/initial-positive.started",
+                MAX,
+            )
+            .map_err(fs_error)?
+            != RepositoryReadV1::Found(noncommit)
+        || root
+            .read_regular_bounded(
+                ".handbook/admission-governance/v2/initial-noncommit.json",
+                MAX,
+            )
+            .map_err(fs_error)?
+            != RepositoryReadV1::Absent
     {
-        return Err(refuse("governance_capture", "Exact consumed initial submission preimage required"));
+        return Err(refuse(
+            "governance_capture",
+            "Exact consumed initial submission preimage required",
+        ));
     }
-    guard.require_native_terminal(
-        claim, crate::RepositoryInitializationDispositionV1::Committed,
-        ".handbook/admission-governance/v2/initial-terminal.json", &terminal,
-    ).map_err(fs_error)?;
+    guard
+        .require_native_terminal(
+            claim,
+            crate::RepositoryInitializationDispositionV1::Committed,
+            ".handbook/admission-governance/v2/initial-terminal.json",
+            &terminal,
+        )
+        .map_err(fs_error)?;
     let capture = local_check::GovernanceAuthorityCaptureV1 {
-        claim: claim.clone(), root_path: root.initialization_root_path().to_str()
-            .ok_or_else(|| refuse("governance_capture", "Exact UTF-8 root required"))?.to_owned(),
-        governance_lock_fingerprint, version,
+        claim: claim.clone(),
+        root_path: root
+            .initialization_root_path()
+            .to_str()
+            .ok_or_else(|| refuse("governance_capture", "Exact UTF-8 root required"))?
+            .to_owned(),
+        governance_lock_fingerprint,
+        version,
         anchor: String::from_utf8(anchor).map_err(codec)?,
         root: String::from_utf8(root_bytes).map_err(codec)?,
         current: String::from_utf8(current).map_err(codec)?,
@@ -966,11 +1090,14 @@ fn request_path(locator: &LocalAuthorityLocatorV1, name: &str) -> String {
     format!("{BASE}/requests/{}/{name}", locator.terms.request_key)
 }
 
+type GovernanceCapture =
+    Result<(local_check::GovernanceAuthorityCaptureV1, Vec<u8>, String), LocalAuthorityRefusalV1>;
+
 struct OperatingGuard {
     locks: Vec<crate::RepositoryExclusiveLockV1>,
     initialization: RepositoryInitializationGuardV1,
     governance_claim: crate::RepositoryInitializationClaimV1,
-    governance: OnceLock<Result<(local_check::GovernanceAuthorityCaptureV1, Vec<u8>, String), LocalAuthorityRefusalV1>>,
+    governance: OnceLock<GovernanceCapture>,
     operating_already_started: bool,
 }
 impl Drop for OperatingGuard {

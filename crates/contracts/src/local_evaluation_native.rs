@@ -225,7 +225,10 @@ fn closed(value: &Value, keys: &[&str]) -> Result<(), ContractError> {
 }
 fn admit_native_validator_manifest_v1(
     dependencies: &LocalDefinitionDependenciesV2,
-) -> Result<handbook_engine::repository_durability::RepositoryNativeManifestAdmissionV1, ContractError> {
+) -> Result<
+    handbook_engine::repository_durability::RepositoryNativeManifestAdmissionV1,
+    ContractError,
+> {
     let manifest_bytes = canonical_bytes(&dependencies.validator.canonical_manifest)?;
     let recognized = LocalValidatorDependencyV2::from_manifest_json(&manifest_bytes)?;
     if recognized != dependencies.validator {

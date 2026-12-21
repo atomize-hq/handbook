@@ -110,10 +110,18 @@ impl<'a> GovernanceDatabase<'a> {
     ) -> Result<Self, GovernanceRefusalV1> {
         guard.validate().map_err(fs_refusal)?;
         native.validate_at(guard.root(), LOCK).map_err(fs_refusal)?;
-        let (database, _) = open_governance_database_with_creation_boundary(
-            guard, claim, |at| boundary(at).map_err(|error| format!("{error:?}").into()),
-        ).map_err(database_error)?;
-        Ok(Self { guard, native, claim, database, positive_boundary: None, closure_boundary: None })
+        let (database, _) = open_governance_database_with_creation_boundary(guard, claim, |at| {
+            boundary(at).map_err(|error| format!("{error:?}").into())
+        })
+        .map_err(database_error)?;
+        Ok(Self {
+            guard,
+            native,
+            claim,
+            database,
+            positive_boundary: None,
+            closure_boundary: None,
+        })
     }
 
     #[cfg(feature = "test-support")]
@@ -127,6 +135,10 @@ impl<'a> GovernanceDatabase<'a> {
         self
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the retained record set requires distinct governance facts"
+    )]
     pub(super) fn records(
         &self,
         operation: &str,
@@ -203,7 +215,7 @@ impl<'a> GovernanceDatabase<'a> {
 }
 
 fn database_error(error: impl std::fmt::Display) -> GovernanceRefusalV1 {
-    refusal("governance_database", &error.to_string())
+    refusal("governance_database", error.to_string())
 }
 
 fn bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, GovernanceRefusalV1> {
@@ -455,24 +467,32 @@ pub(super) fn publish_original(
     before_submission()?;
     #[cfg(feature = "test-support")]
     let result = if let Some(boundary) = db.positive_boundary {
-        db.database.publish_guarded_with_boundary(envelope.transaction, || {
-            db.guard.validate()?;
-            db.native.validate_at(db.guard.root(), LOCK)?;
-            Ok(())
-        }, |at| boundary(at).map_err(|error| format!("{error:?}").into()))
+        db.database.publish_guarded_with_boundary(
+            envelope.transaction,
+            || {
+                db.guard.validate()?;
+                db.native.validate_at(db.guard.root(), LOCK)?;
+                Ok(())
+            },
+            |at| boundary(at).map_err(|error| format!("{error:?}").into()),
+        )
     } else {
         db.database.publish_guarded(envelope.transaction, || {
             db.guard.validate()?;
             db.native.validate_at(db.guard.root(), LOCK)?;
             Ok(())
         })
-    }.map_err(database_error)?;
+    }
+    .map_err(database_error)?;
     #[cfg(not(feature = "test-support"))]
-    let result = db.database.publish_guarded(envelope.transaction, || {
-        db.guard.validate()?;
-        db.native.validate_at(db.guard.root(), LOCK)?;
-        Ok(())
-    }).map_err(database_error)?;
+    let result = db
+        .database
+        .publish_guarded(envelope.transaction, || {
+            db.guard.validate()?;
+            db.native.validate_at(db.guard.root(), LOCK)?;
+            Ok(())
+        })
+        .map_err(database_error)?;
     db.validate()?;
     Ok(result.disposition)
 }
@@ -914,25 +934,34 @@ pub(super) fn close_noncommit(
     if matches!(resolution, OriginalResolution::Absent) && publish {
         #[cfg(feature = "test-support")]
         if let Some(boundary) = db.closure_boundary {
-            db.database.publish_guarded_with_boundary(transaction.clone(), || {
-                db.guard.validate()?;
-                db.native.validate_at(db.guard.root(), LOCK)?;
-                Ok(())
-            }, |at| boundary(at).map_err(|error| format!("{error:?}").into()))
+            db.database
+                .publish_guarded_with_boundary(
+                    transaction.clone(),
+                    || {
+                        db.guard.validate()?;
+                        db.native.validate_at(db.guard.root(), LOCK)?;
+                        Ok(())
+                    },
+                    |at| boundary(at).map_err(|error| format!("{error:?}").into()),
+                )
                 .map_err(database_error)?;
         } else {
-            db.database.publish_guarded(transaction.clone(), || {
+            db.database
+                .publish_guarded(transaction.clone(), || {
+                    db.guard.validate()?;
+                    db.native.validate_at(db.guard.root(), LOCK)?;
+                    Ok(())
+                })
+                .map_err(database_error)?;
+        }
+        #[cfg(not(feature = "test-support"))]
+        db.database
+            .publish_guarded(transaction.clone(), || {
                 db.guard.validate()?;
                 db.native.validate_at(db.guard.root(), LOCK)?;
                 Ok(())
-            }).map_err(database_error)?;
-        }
-        #[cfg(not(feature = "test-support"))]
-        db.database.publish_guarded(transaction.clone(), || {
-            db.guard.validate()?;
-            db.native.validate_at(db.guard.root(), LOCK)?;
-            Ok(())
-        }).map_err(database_error)?;
+            })
+            .map_err(database_error)?;
     } else if matches!(
         resolution,
         OriginalResolution::Absent | OriginalResolution::Pending
