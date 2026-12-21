@@ -1,12 +1,14 @@
 //! Immutable same-project open leaf registration. Retained history is distinct
 //! from current operating permission; terminal publication is the commit point.
 mod database;
+mod health;
 mod kind;
 mod scope;
 mod store;
 mod submitted;
 mod transaction;
 mod types;
+pub use health::{check_work_object_paths_v1, WorkObjectPathHealthTerminalV1, WorkObjectPathHealthV1, WorkObjectPathHealthObservationV1};
 pub use kind::*;
 pub use scope::*;
 pub use submitted::*;

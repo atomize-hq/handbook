@@ -126,7 +126,7 @@ fn every_authorized_leaf_has_one_exact_result_owner_and_terminal_source() {
     assert_eq!(coverage::validate(), Ok(()));
 
     let rows = coverage::rows();
-    assert_eq!(rows.len(), 36);
+    assert_eq!(rows.len(), 37);
     assert_eq!(
         rows.iter()
             .map(|row| row.leaf)
@@ -143,14 +143,14 @@ fn every_authorized_leaf_has_one_exact_result_owner_and_terminal_source() {
     assert_eq!(source_counts[&TypedExecutionSource::EngineOwner], 10);
     assert_eq!(source_counts[&TypedExecutionSource::FlowOwner], 2);
     assert_eq!(source_counts[&TypedExecutionSource::PipelineOwner], 9);
-    assert_eq!(source_counts[&TypedExecutionSource::SdkUseCase], 15);
+    assert_eq!(source_counts[&TypedExecutionSource::SdkUseCase], 16);
 
     let terminal_counts = rows.iter().fold(BTreeMap::new(), |mut counts, row| {
         *counts.entry(row.terminal_source).or_insert(0usize) += 1;
         counts
     });
     assert_eq!(terminal_counts[&TerminalSource::OperationResponse], 21);
-    assert_eq!(terminal_counts[&TerminalSource::UseCaseResponse], 15);
+    assert_eq!(terminal_counts[&TerminalSource::UseCaseResponse], 16);
 
     for row in rows {
         match row.result_class {

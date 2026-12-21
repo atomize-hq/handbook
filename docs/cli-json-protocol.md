@@ -32,7 +32,7 @@ object has this shape:
 | Kind | Meaning | Typed identity in `response` |
 | --- | --- | --- |
 | `operation` | One independently admitted ordinary operation | Exact operation and request/result schema bindings |
-| `use_case` | One SDK composition over owner behavior | One of the six fixed `handbook.use-case.*@1.0.0` bindings |
+| `use_case` | One SDK composition over owner behavior | A registered `handbook.use-case.*@1.0.0` binding |
 | `transport_failure` | Input acquisition, repository discovery, serialization, or another adapter failure | Typed failure kind, problem details, diagnostics, and next actions |
 
 The kind-specific body carries the semantic terminal status: `ok`, `blocked`,
@@ -76,6 +76,28 @@ paths, and unsafe fallback payloads are not part of any public projection.
 Human, `--json`, and an available `--legacy-json` projection derive this exit
 from the same typed terminal. Physical stdout failure is the only transport
 override. Renderers do not own a second semantic exit table.
+
+## Work object-path health
+
+Run `handbook health check --scope work-object-paths --repo-root /absolute/path`
+to inspect the Work object-path directories without opening or recovering the
+Work database. The command lists `.handbook`, its `work-state/v1/database`
+components, the `objects` directory, and each canonical first-level shard
+found there. It stops before second-level shards and reports the first blocked
+scope. Each listing retains the existing 4,096-entry limit.
+
+A clean result covers the discovered shards during the reported interval; it
+is not an atomic snapshot or a whole-store integrity check. An absent scope,
+refusal or incomplete inspection exits 1. An inaccessible or disappeared
+scope is not reported as known absent. In the JSON result, `fixed_completed`
+is the number of completed fixed listings. `planned_shards` is null until
+discovery completes; `completed_shard_count` counts completed shard listings.
+`discovered_shards` and
+`completed_shards` encode sorted two-character shard names concatenated
+without separators. `none` means an empty set; `null` means shard discovery
+was not completed. Counts are half the encoded string length for a nonempty
+set. A non-success report appears in the problem's `details` and retains the
+first scope and bounded diagnostic.
 
 ## Human output and the compile exception
 

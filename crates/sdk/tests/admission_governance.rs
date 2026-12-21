@@ -368,7 +368,7 @@ fn purpose_named_sdk_methods_do_not_change_generic_catalogs() {
         ProductionWitness::from_current(UtcTimestamp::parse("2031-01-01T00:00:00Z").unwrap())
             .unwrap();
     assert_eq!(witness.capabilities().len(), 35);
-    assert_eq!(witness.schema_manifest().len(), 180);
+    assert_eq!(witness.schema_manifest().len(), 182);
     let fixed_use_case_results = witness
         .schema_manifest()
         .iter()

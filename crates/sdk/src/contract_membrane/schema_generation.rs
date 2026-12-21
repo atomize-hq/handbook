@@ -4891,6 +4891,32 @@ fn use_case_readiness_ok_schema<T: JsonSchema>(
     })
 }
 
+impl_schema!(
+    WorkObjectPathHealthResultV1,
+    "WorkObjectPathHealthResultV1",
+    |_generator| {
+        json_schema!({
+            "type": "object", "additionalProperties": false,
+            "properties": {
+                "scope": {"const": "work-object-paths"},
+                "started_unix_ms": {"type": "integer", "minimum": 0, "maximum": MAX_SAFE_INTEGER},
+                "finished_unix_ms": {"type": "integer", "minimum": 0, "maximum": MAX_SAFE_INTEGER},
+                "elapsed_ms": {"type": "integer", "minimum": 0, "maximum": MAX_SAFE_INTEGER},
+                "fixed_completed": {"type": "integer", "minimum": 0, "maximum": 5},
+            "planned_shards": {"anyOf": [{"type": "integer", "minimum": 0, "maximum": 256}, {"type": "null"}]},
+            "completed_shard_count": {"type": "integer", "minimum": 0, "maximum": 256},
+                "discovered_shards": {"anyOf": [{"type": "string", "maxLength": 512, "pattern": "^(none|([0-9a-f]{2})+)$"}, {"type": "null"}]},
+                "completed_shards": {"type": "string", "maxLength": 512, "pattern": "^(none|([0-9a-f]{2})+)$"},
+                "terminal": {"enum": ["complete", "absent", "refused", "incomplete"]},
+                "terminal_scope": {"anyOf": [{"type": "string", "maxLength": 256}, {"type": "null"}]},
+                "error_kind": {"anyOf": [{"type": "string", "maxLength": 64}, {"type": "null"}]},
+                "diagnostic": {"anyOf": [{"type": "string", "maxLength": 4096}, {"type": "null"}]}
+            },
+            "required": ["scope", "started_unix_ms", "finished_unix_ms", "elapsed_ms", "fixed_completed", "planned_shards", "completed_shard_count", "discovered_shards", "completed_shards", "terminal", "terminal_scope", "error_kind", "diagnostic"]
+        })
+    }
+);
+
 impl_schema!(UseCaseResponseV1, "UseCaseResponseV1", |generator| {
     let mut variants = vec![use_case_readiness_ok_schema::<RepositorySetupResultV1>(
         generator,
@@ -4910,6 +4936,41 @@ impl_schema!(UseCaseResponseV1, "UseCaseResponseV1", |generator| {
             status,
             Some(problem),
         ));
+    }
+    let health_ok = use_case_ok_schema::<WorkObjectPathHealthResultV1>(
+        generator,
+        "handbook.use-case.work-object-path-health@1.0.0",
+        "handbook.use-case.work-object-path-health-result@1.0.0",
+    );
+    variants.push(json_schema!({"allOf": [health_ok, {
+        "properties": {"data": {"properties": {"terminal": {"const": "complete"}}, "required": ["terminal"]},
+            "receipts": {"maxItems": 0}, "next_actions": {"maxItems": 0}},
+        "required": ["data", "receipts", "next_actions"]
+    }]}));
+    for status in ["blocked", "refused"] {
+        let problem = typed_problem_schema::<WorkObjectPathHealthResultV1>(
+            generator,
+            "handbook.use-case.work-object-path-health@1.0.0",
+            "handbook.use-case.work-object-path-health-details@1.0.0",
+        );
+        let allowed = if status == "blocked" {
+            json_schema!({"enum": ["absent", "incomplete"]})
+        } else {
+            json_schema!({"const": "refused"})
+        };
+        let problem = json_schema!({"allOf": [problem, {"properties": {
+            "details": {"properties": {"terminal": allowed}, "required": ["terminal"]}
+        }, "required": ["details"]}]});
+        let terminal = use_case_terminal_schema::<WorkObjectPathHealthResultV1>(
+            generator,
+            "handbook.use-case.work-object-path-health@1.0.0",
+            "handbook.use-case.work-object-path-health-result@1.0.0",
+            status,
+            Some(problem),
+        );
+        variants.push(json_schema!({"allOf": [terminal, {"properties": {
+            "receipts": {"maxItems": 0}, "next_actions": {"maxItems": 0}
+        }, "required": ["receipts", "next_actions"]}]}));
     }
     variants.push(use_case_readiness_ok_schema::<RepositoryDoctorResultV1>(
         generator,
@@ -7280,7 +7341,7 @@ struct SchemaDescriptor {
     generate: fn() -> Schema,
 }
 
-const INVENTORY: [SchemaDescriptor; 180] = [
+const INVENTORY: [SchemaDescriptor; 182] = [
     descriptor::<ArtifactProblemDetailsV1>(
         "handbook.artifact-operation-details@1.0.0",
         "handbook.artifact-operation-details/1.0.0.schema.json",
@@ -8007,6 +8068,14 @@ const INVENTORY: [SchemaDescriptor; 180] = [
         "handbook.use-case.session-grounding-boundary-result@1.0.0",
         "handbook.use-case.session-grounding-boundary-result/1.0.0.schema.json",
     ),
+    descriptor::<WorkObjectPathHealthResultV1>(
+        "handbook.use-case.work-object-path-health-details@1.0.0",
+        "handbook.use-case.work-object-path-health-details/1.0.0.schema.json",
+    ),
+    descriptor::<WorkObjectPathHealthResultV1>(
+        "handbook.use-case.work-object-path-health-result@1.0.0",
+        "handbook.use-case.work-object-path-health-result/1.0.0.schema.json",
+    ),
     descriptor::<WriteReceipt>(
         "handbook.write-receipt@1.0.0",
         "handbook.write-receipt/1.0.0.schema.json",
@@ -8231,8 +8300,8 @@ pub fn run(mode: GenerationMode) -> Result<(), String> {
 }
 
 fn generate_tree() -> Result<GeneratedTree, String> {
-    if INVENTORY.len() != 180 {
-        return Err("schema inventory must contain exactly 180 entries".to_owned());
+    if INVENTORY.len() != 182 {
+        return Err("schema inventory must contain exactly 182 entries".to_owned());
     }
 
     let mut previous_ref = None;
@@ -8304,8 +8373,8 @@ pub fn derive_hcm_5_4_packet_1_schema_tree_for_test() -> Result<BTreeMap<String,
             return Err("generated schema refs are duplicated".to_owned());
         }
     }
-    if roots.len() != 180 {
-        return Err("current schema derivation must contain exactly 180 roots".to_owned());
+    if roots.len() != 182 {
+        return Err("current schema derivation must contain exactly 182 roots".to_owned());
     }
     Ok(roots)
 }

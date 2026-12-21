@@ -549,12 +549,32 @@ fn native_publisher_child() {
 struct CountingBackend {
     inner: NativeBackend,
     writes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    root_read: Arc<std::sync::Mutex<Option<RootReadProbe>>>,
+    object_reads: Option<Arc<std::sync::Mutex<Vec<String>>>>,
+}
+struct RootReadProbe {
+    path: String,
+    attempts: usize,
+    fail: bool,
 }
 impl Storage for CountingBackend {
     fn validate(&self) -> Result<()> {
         self.inner.validate()
     }
     fn read(&self, p: &str, n: usize) -> Result<Option<Vec<u8>>> {
+        if let Some(reads) = &self.object_reads {
+            if p.starts_with("objects/") {
+                reads.lock().unwrap().push(p.to_owned());
+            }
+        }
+        if let Some(probe) = self.root_read.lock().unwrap().as_mut() {
+            if p == probe.path {
+                probe.attempts += 1;
+                if probe.fail {
+                    return Err("injected object read failure".into());
+                }
+            }
+        }
         self.inner.read(p, n)
     }
     fn mkdir(&self, p: &str) -> Result<()> {
@@ -602,6 +622,99 @@ impl Backend for CountingBackend {
     }
 }
 #[test]
+fn point_lookup_reads_and_verifies_the_selected_root_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root_read = Arc::new(std::sync::Mutex::new(None));
+    let io = CountingBackend {
+        inner: NativeBackend::open(dir.path()).unwrap(),
+        writes: Arc::default(),
+        root_read: root_read.clone(),
+        object_reads: None,
+    };
+    let db = Database::create(io, "count-root-reads").unwrap();
+    let mut seed = Transaction::new(db.version().unwrap(), "seed", vec![]);
+    seed.put("key", b"value".to_vec()).unwrap();
+    db.publish(seed).unwrap();
+
+    let version = serde_json::to_value(db.version().unwrap()).unwrap();
+    let root_id = version["root"].as_str().unwrap();
+    *root_read.lock().unwrap() = Some(RootReadProbe {
+        path: format!("objects/{}/{}/{root_id}", &root_id[..2], &root_id[2..4]),
+        attempts: 0,
+        fail: false,
+    });
+
+    db.with_current(|view| {
+        assert_eq!(
+            view.get("key").unwrap().as_deref(),
+            Some(b"value".as_slice())
+        );
+        assert_eq!(root_read.lock().unwrap().as_ref().unwrap().attempts, 1);
+        assert_eq!(view.get("missing").unwrap(), None);
+        assert_eq!(root_read.lock().unwrap().as_ref().unwrap().attempts, 2);
+        let overlong = "x".repeat(1024);
+        assert_eq!(
+            view.get(&overlong).unwrap_err().to_string(),
+            "disk lookup key exceeds bound"
+        );
+
+        root_read.lock().unwrap().as_mut().unwrap().fail = true;
+        for key in ["key", "missing", &overlong] {
+            assert_eq!(
+                view.get(key).unwrap_err().to_string(),
+                "injected object read failure"
+            );
+        }
+        assert_eq!(root_read.lock().unwrap().as_ref().unwrap().attempts, 6);
+    })
+    .unwrap();
+}
+
+#[test]
+fn latest_evidence_reads_and_verifies_the_scope_original_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let read_probe = Arc::new(std::sync::Mutex::new(None));
+    let io = CountingBackend {
+        inner: NativeBackend::open(dir.path()).unwrap(),
+        writes: Arc::default(),
+        root_read: read_probe.clone(),
+        object_reads: Some(reads.clone()),
+    };
+    let db = Database::create(io, "count-evidence-reads").unwrap();
+    let mut tx = Transaction::new(db.version().unwrap(), "scope-original", b"outcome".to_vec());
+    tx.set_evidence("scope", b"retained evidence".to_vec()).unwrap();
+    let outcome = db.publish(tx).unwrap();
+
+    reads.lock().unwrap().clear();
+    assert_eq!(
+        db.resolve("scope-original").unwrap(),
+        OriginalResolution::Resolved(outcome.clone())
+    );
+    // Exact-key resolution ends with the original record's object read.
+    let original_path = reads.lock().unwrap().pop().unwrap();
+    *read_probe.lock().unwrap() = Some(RootReadProbe {
+        path: original_path,
+        attempts: 0,
+        fail: false,
+    });
+
+    let observation = db.reconcile_evidence("scope", None).unwrap();
+    let original = observation.original.unwrap();
+    assert_eq!(original.reference.key, "scope-original");
+    assert_eq!(original.outcome, outcome);
+    assert_eq!(original.evidence.payload, b"retained evidence");
+    assert_eq!(read_probe.lock().unwrap().as_ref().unwrap().attempts, 1);
+
+    read_probe.lock().unwrap().as_mut().unwrap().fail = true;
+    assert_eq!(
+        db.reconcile_evidence("scope", None).unwrap_err().to_string(),
+        "injected object read failure"
+    );
+    assert_eq!(read_probe.lock().unwrap().as_ref().unwrap().attempts, 2);
+}
+
+#[test]
 fn current_view_writes_no_pin_and_excludes_publish_and_maintenance_for_full_scope() {
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -612,6 +725,8 @@ fn current_view_writes_no_pin_and_excludes_publish_and_maintenance_for_full_scop
     let io = CountingBackend {
         inner: NativeBackend::open(dir.path()).unwrap(),
         writes: writes.clone(),
+        root_read: Arc::default(),
+        object_reads: None,
     };
     let db = Database::create(io, "current-view-owner").unwrap();
     let mut seed = Transaction::new(db.version().unwrap(), "seed", vec![]);

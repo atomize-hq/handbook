@@ -53,6 +53,9 @@ const SETUP_ROOT_RECORD_REF: &str = "handbook.use-case.repository-setup-root@1.0
 const SETUP_RESET_RECORD_REF: &str = "handbook.use-case.repository-setup-runtime-state-reset@1.0.0";
 const SETUP_IDENTITY_RECORD_REF: &str =
     "handbook.use-case.repository-setup-repository-identity@1.0.0";
+const HEALTH_USE_CASE_REF: &str = "handbook.use-case.work-object-path-health@1.0.0";
+const HEALTH_RESULT_REF: &str = "handbook.use-case.work-object-path-health-result@1.0.0";
+const HEALTH_DETAILS_REF: &str = "handbook.use-case.work-object-path-health-details@1.0.0";
 const DOCTOR_USE_CASE_REF: &str = "handbook.use-case.repository-doctor@1.0.0";
 const DOCTOR_RESULT_REF: &str = "handbook.use-case.repository-doctor-result@1.0.0";
 const DOCTOR_DETAILS_REF: &str = "handbook.use-case.repository-doctor-details@1.0.0";
@@ -81,6 +84,8 @@ fn binding(reference: &str) -> Result<ExactBinding, ContractError> {
             | TRANSPORT_FAILURE_REF
             | SETUP_RESULT_REF
             | SETUP_DETAILS_REF
+            | HEALTH_RESULT_REF
+            | HEALTH_DETAILS_REF
             | DOCTOR_RESULT_REF
             | DOCTOR_DETAILS_REF
             | AUTHOR_CHARTER_DETAILS_REF
@@ -2778,8 +2783,133 @@ impl<'de> Deserialize<'de> for TransportFailureDetailsV1 {
     }
 }
 
+/// Machine projection of a bounded Work object-path observation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkObjectPathHealthResultV1 {
+    pub scope: String,
+    pub started_unix_ms: u64,
+    pub finished_unix_ms: u64,
+    pub elapsed_ms: u64,
+    pub fixed_completed: u8,
+    pub planned_shards: Option<u16>,
+    pub completed_shard_count: u16,
+    pub discovered_shards: Option<String>,
+    pub completed_shards: String,
+    pub terminal: String,
+    pub terminal_scope: Option<String>,
+    pub error_kind: Option<String>,
+    pub diagnostic: Option<String>,
+}
+impl WorkObjectPathHealthResultV1 {
+    fn from_report(
+        report: &crate::work_state::WorkObjectPathHealthV1,
+    ) -> Result<Self, ContractError> {
+        let value = Self {
+            scope: report.scope.clone(),
+            started_unix_ms: report.started_unix_ms,
+            finished_unix_ms: report.finished_unix_ms,
+            elapsed_ms: report.elapsed_ms,
+            fixed_completed: report.fixed_completed,
+            planned_shards: report.planned_shards,
+            completed_shard_count: report.completed_shard_count,
+            discovered_shards: report.discovered_shards.as_ref().map(|value| {
+                if value.is_empty() {
+                    "none".into()
+                } else {
+                    value.clone()
+                }
+            }),
+            completed_shards: if report.completed_shards.is_empty() {
+                "none".into()
+            } else {
+                report.completed_shards.clone()
+            },
+            terminal: match report.terminal {
+                crate::work_state::WorkObjectPathHealthTerminalV1::Complete => "complete",
+                crate::work_state::WorkObjectPathHealthTerminalV1::Absent => "absent",
+                crate::work_state::WorkObjectPathHealthTerminalV1::Refused => "refused",
+                crate::work_state::WorkObjectPathHealthTerminalV1::Incomplete => "incomplete",
+            }
+            .into(),
+            terminal_scope: report.terminal_scope.clone(),
+            error_kind: report.error_kind.clone(),
+            diagnostic: report.diagnostic.clone(),
+        };
+        value.validate()?;
+        Ok(value)
+    }
+    fn validate(&self) -> Result<(), ContractError> {
+        fn shards(s: &str) -> bool {
+            s == "none"
+                || (s.len() >= 2
+                    && s.len() <= 512
+                    && s.len() % 2 == 0
+                    && s.as_bytes().chunks(2).all(|c| {
+                        c.iter()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+                    })
+                    && s.as_bytes()
+                        .chunks(2)
+                        .zip(s.as_bytes().chunks(2).skip(1))
+                        .all(|(a, b)| a < b))
+        }
+        let safe = 9_007_199_254_740_991;
+        if self.scope != "work-object-paths"
+            || self.started_unix_ms > safe
+            || self.finished_unix_ms > safe
+            || self.elapsed_ms > safe
+            || self.fixed_completed > 5
+            || !shards(&self.completed_shards)
+            || self.terminal_scope.as_ref().is_some_and(|s| s.len() > 256)
+            || self.error_kind.as_ref().is_some_and(|s| s.len() > 64)
+            || self.diagnostic.as_ref().is_some_and(|s| s.len() > 4096)
+        {
+            return Err(ContractError::InvalidInvariant);
+        }
+        let completed_count = if self.completed_shards == "none" {
+            0
+        } else {
+            self.completed_shards.len() / 2
+        };
+        if usize::from(self.completed_shard_count) != completed_count {
+            return Err(ContractError::InvalidInvariant);
+        }
+        match &self.discovered_shards {
+            None if self.fixed_completed < 5
+                && self.planned_shards.is_none()
+                && self.completed_shards == "none" => {}
+            Some(found)
+                if self.fixed_completed == 5
+                    && shards(found)
+                    && self.planned_shards
+                        == Some(if found == "none" {
+                            0
+                        } else {
+                            (found.len() / 2) as u16
+                        })
+                    && (self.completed_shards == "none"
+                        || found.starts_with(&self.completed_shards)) => {}
+            _ => return Err(ContractError::InvalidInvariant),
+        }
+        match self.terminal.as_str() {
+            "complete"
+                if self.discovered_shards.as_deref() == Some(self.completed_shards.as_str())
+                    && self.terminal_scope.is_none()
+                    && self.error_kind.is_none()
+                    && self.diagnostic.is_none() =>
+            {
+                Ok(())
+            }
+            "absent" | "refused" | "incomplete" if self.terminal_scope.is_some() => Ok(()),
+            _ => Err(ContractError::InvalidInvariant),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum UseCaseKind {
+    WorkObjectPathHealth,
     RepositorySetup,
     RepositoryDoctor,
     AuthorCharter,
@@ -2794,6 +2924,7 @@ impl UseCaseKind {
         match value.reference().as_str() {
             "handbook.use-case.repository-setup@1.0.0" => Ok(Self::RepositorySetup),
             DOCTOR_USE_CASE_REF => Ok(Self::RepositoryDoctor),
+            HEALTH_USE_CASE_REF => Ok(Self::WorkObjectPathHealth),
             "handbook.use-case.author-charter@1.0.0" => Ok(Self::AuthorCharter),
             "handbook.use-case.author-project-context@1.0.0" => Ok(Self::AuthorProjectContext),
             "handbook.use-case.approver-administration@1.0.0" => Ok(Self::ApproverAdministration),
@@ -2809,6 +2940,7 @@ impl UseCaseKind {
         match self {
             Self::RepositorySetup => "handbook.use-case.repository-setup-result@1.0.0",
             Self::RepositoryDoctor => DOCTOR_RESULT_REF,
+            Self::WorkObjectPathHealth => HEALTH_RESULT_REF,
             Self::AuthorCharter => "handbook.use-case.author-charter-result@1.0.0",
             Self::AuthorProjectContext => "handbook.use-case.author-project-context-result@1.0.0",
             Self::ApproverAdministration => {
@@ -2825,6 +2957,7 @@ impl UseCaseKind {
         match self {
             Self::RepositorySetup => "handbook.use-case.repository-setup@1.0.0",
             Self::RepositoryDoctor => DOCTOR_USE_CASE_REF,
+            Self::WorkObjectPathHealth => HEALTH_USE_CASE_REF,
             Self::AuthorCharter => "handbook.use-case.author-charter@1.0.0",
             Self::AuthorProjectContext => "handbook.use-case.author-project-context@1.0.0",
             Self::ApproverAdministration => "handbook.use-case.approver-administration@1.0.0",
@@ -2844,6 +2977,13 @@ impl UseCaseKind {
             Self::RepositorySetup => {
                 let result: RepositorySetupResultV1 = admit_contract_value(value, limits)?;
                 if result.readiness != RepositoryReadinessStatusV1::Ready {
+                    return Err(ContractError::InvalidInvariant);
+                }
+            }
+            Self::WorkObjectPathHealth => {
+                let result: WorkObjectPathHealthResultV1 = admit_contract_value(value, limits)?;
+                result.validate()?;
+                if result.terminal != "complete" {
                     return Err(ContractError::InvalidInvariant);
                 }
             }
@@ -2927,6 +3067,51 @@ impl UseCaseKind {
                             return Err(ContractError::InvalidInvariant);
                         }
                     }
+                }
+                Ok(())
+            }
+            Self::WorkObjectPathHealth
+                if problem.subject() == &binding(HEALTH_USE_CASE_REF)?
+                    && problem.details_schema() == &binding(HEALTH_DETAILS_REF)? =>
+            {
+                let result: WorkObjectPathHealthResultV1 =
+                    admit_contract_value(problem.details(), limits)?;
+                result.validate()?;
+                let refused = result.terminal == "refused";
+                let code = match result.terminal.as_str() {
+                    "absent" => "work_object_paths.absent",
+                    "refused" => "work_object_paths.refused",
+                    "incomplete" => "work_object_paths.incomplete",
+                    _ => return Err(ContractError::InvalidInvariant),
+                };
+                if problem.problem_id() != problem.code()
+                    || problem.code().as_str() != code
+                    || problem.category()
+                        != if refused {
+                            ProblemCategory::Safety
+                        } else {
+                            ProblemCategory::Prerequisite
+                        }
+                    || problem.retry()
+                        != if refused {
+                            RetryDirective::AfterRequestChange
+                        } else {
+                            RetryDirective::AfterRecheck
+                        }
+                    || !problem.evidence().as_slice().is_empty()
+                    || problem.correlation_ref().is_some()
+                    || (refused
+                        != problem.rule().is_some_and(|rule| {
+                            binding("handbook.use-case.work-object-path-health-rule@1.0.0")
+                                .is_ok_and(|expected| rule == &expected)
+                        }))
+                    || ((!refused)
+                        != problem.recheck().is_some_and(|condition| {
+                            condition.condition_schema() == problem.details_schema()
+                                && condition.condition() == problem.details()
+                        }))
+                {
+                    return Err(ContractError::InvalidInvariant);
                 }
                 Ok(())
             }
@@ -3030,6 +3215,25 @@ impl UseCaseKind {
         next_actions: &BoundedVec<NextAction, 128>,
         limits: &ContractLimits,
     ) -> Result<(), ContractError> {
+        if self == Self::WorkObjectPathHealth {
+            if !next_actions.as_slice().is_empty() {
+                return Err(ContractError::InvalidInvariant);
+            }
+            let (problems, expected) = match terminal.status() {
+                TerminalStatus::Ok => return Ok(()),
+                TerminalStatus::Blocked => (terminal.blockers(), false),
+                TerminalStatus::Refused => (terminal.refusals(), true),
+                TerminalStatus::Error => return Err(ContractError::InvalidInvariant),
+            };
+            let [problem] = problems else {
+                return Err(ContractError::InvalidInvariant);
+            };
+            let result: WorkObjectPathHealthResultV1 =
+                admit_contract_value(problem.details(), limits)?;
+            return ((result.terminal == "refused") == expected)
+                .then_some(())
+                .ok_or(ContractError::InvalidInvariant);
+        }
         if matches!(
             self,
             Self::PipelineRouteResolveAndPersist | Self::SessionGroundingBoundary
@@ -3093,6 +3297,13 @@ impl UseCaseKind {
         receipts: &BoundedVec<WriteReceipt, 128>,
         limits: &ContractLimits,
     ) -> Result<(), ContractError> {
+        if self == Self::WorkObjectPathHealth {
+            return receipts
+                .as_slice()
+                .is_empty()
+                .then_some(())
+                .ok_or(ContractError::InvalidInvariant);
+        }
         if matches!(
             self,
             Self::AuthorCharter | Self::AuthorProjectContext | Self::ApproverAdministration
@@ -4972,6 +5183,99 @@ impl UseCaseResponseV1 {
             receipts,
             diagnostics,
             next_actions,
+            limits,
+        )
+    }
+
+    /// Projects one Work object-path observation into the versioned invocation contract.
+    pub fn work_object_path_health(
+        report: &crate::work_state::WorkObjectPathHealthV1,
+        limits: &ContractLimits,
+    ) -> Result<Self, ContractError> {
+        let result = WorkObjectPathHealthResultV1::from_report(report)?;
+        let use_case = binding(HEALTH_USE_CASE_REF)?;
+        let result_schema = binding(HEALTH_RESULT_REF)?;
+        let empty = || BoundedVec::new(Vec::new());
+        let terminal = if result.terminal == "complete" {
+            TerminalFields::new(
+                TerminalStatus::Ok,
+                Some(contract_value(&result, limits)?),
+                empty()?,
+                empty()?,
+                empty()?,
+            )?
+        } else {
+            let details_schema = binding(HEALTH_DETAILS_REF)?;
+            let details = contract_value(&result, limits)?;
+            let refused = result.terminal == "refused";
+            let code = match result.terminal.as_str() {
+                "absent" => "work_object_paths.absent",
+                "refused" => "work_object_paths.refused",
+                _ => "work_object_paths.incomplete",
+            };
+            let recheck = if refused {
+                None
+            } else {
+                Some(RecheckCondition::new(
+                    details_schema.clone(),
+                    details.clone(),
+                    limits,
+                )?)
+            };
+            let problem = Problem::new(
+                bounded(code)?,
+                bounded(code)?,
+                if refused {
+                    ProblemCategory::Safety
+                } else {
+                    ProblemCategory::Prerequisite
+                },
+                use_case.clone(),
+                if refused {
+                    Some(binding(
+                        "handbook.use-case.work-object-path-health-rule@1.0.0",
+                    )?)
+                } else {
+                    None
+                },
+                details_schema,
+                details,
+                BoundedVec::new(Vec::new())?,
+                if refused {
+                    RetryDirective::AfterRequestChange
+                } else {
+                    RetryDirective::AfterRecheck
+                },
+                recheck,
+                None,
+                limits,
+            )?;
+            if refused {
+                TerminalFields::new(
+                    TerminalStatus::Refused,
+                    None,
+                    empty()?,
+                    BoundedVec::new(vec![problem])?,
+                    empty()?,
+                )?
+            } else {
+                TerminalFields::new(
+                    TerminalStatus::Blocked,
+                    None,
+                    BoundedVec::new(vec![problem])?,
+                    empty()?,
+                    empty()?,
+                )?
+            }
+        };
+        Self::from_parts(
+            binding(USE_CASE_RESPONSE_REF)?,
+            use_case,
+            result_schema,
+            terminal,
+            BoundedVec::new(Vec::new())?,
+            BoundedVec::new(Vec::new())?,
+            BoundedVec::new(Vec::new())?,
             limits,
         )
     }

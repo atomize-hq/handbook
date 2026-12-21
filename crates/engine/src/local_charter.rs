@@ -172,10 +172,18 @@ impl NativeLocalCharterServiceV1 {
         binding: &LocalProjectBindingV1,
         request: NativeLocalCharterRequestV1,
     ) -> Result<PreparedLocalCharterV1, LocalAuthorityRefusalV1> {
-        let repo = repo.as_ref();
+        Self::prepare_with_evaluation(repo.as_ref(), binding, request)
+            .map(|(prepared, _, _)| prepared)
+    }
+
+    fn prepare_with_evaluation(
+        repo: &Path,
+        binding: &LocalProjectBindingV1,
+        request: NativeLocalCharterRequestV1,
+    ) -> Result<(PreparedLocalCharterV1, Vec<u8>, Value), LocalAuthorityRefusalV1> {
         let root = RetainedRepositoryRootV1::open_exact(repo).map_err(filesystem)?;
         validate_prospective_binding(&root, binding)?;
-        let (canonical, profile, _) = evaluate(repo, &request)?;
+        let (canonical, profile, validation) = evaluate(repo, &request)?;
         let request_fingerprint = fingerprint(
             &json!({"schema_id":"handbook.native-local-charter-request","schema_version":"1.0","binding":binding,"request":request,"profile_binding":profile}),
         )?;
@@ -187,7 +195,7 @@ impl NativeLocalCharterServiceV1 {
             profile_binding: profile,
         };
         encode(&locator)?;
-        Ok(PreparedLocalCharterV1 { locator })
+        Ok((PreparedLocalCharterV1 { locator }, canonical, validation))
     }
 
     pub fn establish(
@@ -471,7 +479,7 @@ fn material(
     locator: &LocalCharterLocatorV1,
 ) -> Result<LocalMaterial, LocalAuthorityRefusalV1> {
     validate_prospective_binding(root, &locator.binding)?;
-    let prepared = NativeLocalCharterServiceV1::prepare(
+    let (prepared, canonical, validation) = NativeLocalCharterServiceV1::prepare_with_evaluation(
         root.initialization_root_path(),
         &locator.binding,
         locator.request.clone(),
@@ -482,7 +490,6 @@ fn material(
             "locator differs from its exact original request, root or definition closure",
         ));
     }
-    let (canonical, _, validation) = evaluate(root.initialization_root_path(), &locator.request)?;
     let common = json!({"request_fingerprint":locator.request_fingerprint,"canonical_fingerprint":locator.canonical_fingerprint,"profile_binding":locator.profile_binding});
     let values = [
         (

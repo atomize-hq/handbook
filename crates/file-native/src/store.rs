@@ -594,8 +594,7 @@ impl<B: Backend> Database<B> {
     }
     fn indexed(&self, version: &Version, key: &str) -> Result<Option<Vec<u8>>> {
         let mut objects = Objects::new(&self.io, "");
-        let mut index = DiskIndex::open(&mut objects, version.root.clone())?;
-        match index.get(&mut objects, key)? {
+        match DiskIndex::lookup_once(&mut objects, version.root.clone(), key)? {
             Some(id) if !id.is_empty() => Ok(Some(objects.read(std::str::from_utf8(&id)?)?)),
             _ => Ok(None),
         }
@@ -680,25 +679,34 @@ impl<B: Backend> Database<B> {
         Ok(result)
     }
     fn scope_head(&self, v: &Version, scope: &str) -> Result<Option<EvidenceReference>> {
+        Ok(self
+            .verified_scope_original(v, scope)?
+            .map(|original| original.reference))
+    }
+    fn verified_scope_original(&self, v: &Version, scope: &str) -> Result<Option<OriginalEvidence>> {
         let bytes = self.indexed(v, &format!("e/{}", digest(scope.as_bytes())))?;
         let Some(bytes) = bytes else { return Ok(None) };
         let head: ScopeHead = serde_json::from_slice(&bytes)?;
         if head.scope != scope {
             return Err("scope identity collision".into());
         }
-        let original = self
+        let mut original = self
             .original_at(v, &head.reference.key)?
             .ok_or("scope original proof missing")?;
         if original.key != head.reference.key || original.fingerprint != head.reference.fingerprint
         {
             return Err("scope native original differs".into());
         }
-        let evidence = original.evidence.as_ref().ok_or("scope evidence missing")?;
-        self.validate_evidence(&original, evidence)?;
+        let evidence = original.evidence.take().ok_or("scope evidence missing")?;
+        self.validate_evidence(&original, &evidence)?;
         if evidence.scope != scope {
             return Err("scope evidence differs".into());
         }
-        Ok(Some(head.reference))
+        Ok(Some(OriginalEvidence {
+            reference: head.reference,
+            outcome: original.outcome,
+            evidence,
+        }))
     }
     fn validate_evidence(&self, o: &Original, e: &RetainedEvidence) -> Result<()> {
         let b = &e.binding;
@@ -746,9 +754,8 @@ impl<B: Backend> Database<B> {
         let gate = self.gate()?;
         self.recover_held(&gate)?;
         let selected = self.selected()?;
-        let head = self.scope_head(&selected.version, scope)?;
-        let key = original_key.or_else(|| head.as_ref().map(|h| h.key.as_str()));
-        let original = if let Some(key) = key {
+        let original = if let Some(key) = original_key {
+            self.scope_head(&selected.version, scope)?;
             let o = self
                 .original_at(&selected.version, key)?
                 .ok_or("required scoped original missing")?;
@@ -769,7 +776,7 @@ impl<B: Backend> Database<B> {
                 evidence,
             })
         } else {
-            None
+            self.verified_scope_original(&selected.version, scope)?
         };
         self.io.validate_lock(GATE, &gate)?;
         Ok(EvidenceObservation {

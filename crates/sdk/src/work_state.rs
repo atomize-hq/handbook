@@ -20,8 +20,16 @@ pub use handbook_engine::work_state::{
     WORK_IDENTITY_SCHEME_V1, WORK_KIND_BINDING_SCHEMA_V1, WORK_KIND_DEFINITION_SCHEMA_V1,
     WORK_KIND_ESTABLISHMENT_RULE_V1, WORK_REGISTRATION_RULE_V1, WORK_STATE_FULL_OWNER_REACH_V1,
 };
+pub use handbook_engine::work_state::{
+    WorkObjectPathHealthObservationV1, WorkObjectPathHealthTerminalV1, WorkObjectPathHealthV1,
+};
 
 impl HandbookSdkV1 {
+    /// Observes the Work object-path directory scopes without opening the store.
+    pub fn check_work_object_paths(&self) -> WorkObjectPathHealthObservationV1 {
+        handbook_engine::work_state::check_work_object_paths_v1(&self.repo_root)
+    }
+
     pub fn with_retained_work_snapshot<R>(&self,read:impl FnOnce(&WorkStorageSnapshotV1<'_>)->R)->Result<R,LocalAuthorityRefusalV1>{
         NativeWorkStateV1::with_storage_snapshot(&self.repo_root,read)
     }

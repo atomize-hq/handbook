@@ -8,6 +8,7 @@ use crate::profile_decision::ResolvedProfileDecisions;
 use crate::profile_selection::ResolvedInstanceProfile;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
 const DEFINITION_VECTOR_BYTES: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -53,7 +54,7 @@ impl CharterDefinitionRecord {
 
 #[derive(Clone, Debug)]
 pub struct CharterDefinitionRegistry {
-    records: BTreeMap<ExactDefinitionRef, CharterDefinitionRecord>,
+    records: Arc<BTreeMap<ExactDefinitionRef, CharterDefinitionRecord>>,
 }
 
 impl CharterDefinitionRegistry {
@@ -194,6 +195,16 @@ impl CharterDefinitionRegistry {
 
 pub fn load_shipped_charter_definition_registry(
 ) -> Result<CharterDefinitionRegistry, RegistryLoadError> {
+    // The shipped definitions are embedded. Profile selection is checked by callers.
+    static REGISTRY: OnceLock<Result<CharterDefinitionRegistry, RegistryLoadError>> =
+        OnceLock::new();
+    REGISTRY
+        .get_or_init(build_shipped_charter_definition_registry)
+        .clone()
+}
+
+fn build_shipped_charter_definition_registry(
+) -> Result<CharterDefinitionRegistry, RegistryLoadError> {
     let vectors = parse_schema_json(DEFINITION_VECTOR_BYTES)?;
     if vectors.get("schema_id").and_then(Value::as_str)
         != Some("hcm-2.2-definition-closure-vectors")
@@ -294,5 +305,7 @@ pub fn load_shipped_charter_definition_registry(
             },
         );
     }
-    Ok(CharterDefinitionRegistry { records })
+    Ok(CharterDefinitionRegistry {
+        records: Arc::new(records),
+    })
 }

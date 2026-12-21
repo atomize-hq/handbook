@@ -503,7 +503,7 @@ fn additive_sdk_methods_leave_all_generic_catalogs_unchanged() {
             .unwrap();
     assert_eq!(rows.len(), 62);
     assert_eq!(witness.capabilities().len(), 35);
-    assert_eq!(witness.schema_manifest().len(), 180);
+    assert_eq!(witness.schema_manifest().len(), 182);
     let use_cases = witness
         .schema_manifest()
         .iter()

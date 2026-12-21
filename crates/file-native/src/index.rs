@@ -371,6 +371,21 @@ impl DiskIndex {
         Ok(Self { root })
     }
 
+    /// For a single lookup, the traversal verifies the root before using it.
+    pub fn lookup_once(
+        store: &mut Objects<'_>,
+        root: Option<Id>,
+        key: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        let mut index = if key.len() > MAX_KEY_BYTES {
+            // Keep the original root refusal ahead of the key-bound refusal.
+            Self::open(store, root)?
+        } else {
+            Self { root }
+        };
+        index.get(store, key)
+    }
+
     pub fn get(&mut self, store: &mut Objects<'_>, key: &str) -> Result<Option<Vec<u8>>> {
         if key.len() > MAX_KEY_BYTES {
             return Err("disk lookup key exceeds bound".into());

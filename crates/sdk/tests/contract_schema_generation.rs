@@ -22,7 +22,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ROOTS: [(&str, &str); 180] = [
+const ROOTS: [(&str, &str); 182] = [
     (
         "handbook.artifact-operation-details@1.0.0",
         "handbook.artifact-operation-details/1.0.0.schema.json",
@@ -688,6 +688,14 @@ const ROOTS: [(&str, &str); 180] = [
         "handbook.use-case.session-grounding-boundary-result/1.0.0.schema.json",
     ),
     (
+        "handbook.use-case.work-object-path-health-details@1.0.0",
+        "handbook.use-case.work-object-path-health-details/1.0.0.schema.json",
+    ),
+    (
+        "handbook.use-case.work-object-path-health-result@1.0.0",
+        "handbook.use-case.work-object-path-health-result/1.0.0.schema.json",
+    ),
+    (
         "handbook.write-receipt@1.0.0",
         "handbook.write-receipt/1.0.0.schema.json",
     ),
@@ -839,7 +847,7 @@ fn manifest_exactly_binds_sorted_refs_lengths_and_checked_in_bytes() {
     let entries =
         parse_canonical_json::<Vec<SchemaManifestEntry>>(without_lf, &ContractLimits::packet0())
             .unwrap();
-    assert_eq!(entries.len(), 180);
+    assert_eq!(entries.len(), 182);
 
     let mapping = ROOTS.into_iter().collect::<BTreeMap<_, _>>();
     let refs = entries

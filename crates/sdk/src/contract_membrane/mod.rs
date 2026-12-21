@@ -124,7 +124,7 @@ pub use flow_operation::{
 };
 pub(crate) use invocation::measure_repository_setup_invocation;
 pub use invocation::{
-    ApproverAdministrationDetailsV1, ApproverAdministrationOperationV1,
+    WorkObjectPathHealthResultV1, ApproverAdministrationDetailsV1, ApproverAdministrationOperationV1,
     ApproverAdministrationResultV1, ArtifactApplicabilityV1, ArtifactInspectionReasonV1,
     ArtifactInspectionStatusV1, AuthorCharterDetailsV1, AuthorCharterOperationV1,
     AuthorCharterResultV1, AuthorInputTransportRouteV1, AuthorProjectContextDetailsV1,

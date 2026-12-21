@@ -96,7 +96,7 @@ const fn use_case(leaf: &'static str, use_case: &'static str, legacy_json: bool)
     }
 }
 
-static COVERAGE: [CoverageRow; 36] = [
+static COVERAGE: [CoverageRow; 37] = [
     use_case(
         "setup.auto",
         "handbook.use-case.repository-setup@1.0.0",
@@ -225,6 +225,11 @@ static COVERAGE: [CoverageRow; 36] = [
     flow_operation("flow.generate", "flow.resolve@1.0.0", false),
     flow_operation("flow.inspect", "flow.resolve@1.0.0", false),
     use_case("doctor", "handbook.use-case.repository-doctor@1.0.0", true),
+    use_case(
+        "health.check",
+        "handbook.use-case.work-object-path-health@1.0.0",
+        false,
+    ),
 ];
 
 fn authority_class(leaf: &str) -> Option<ResultClass> {
@@ -249,6 +254,9 @@ fn authority_class(leaf: &str) -> Option<ResultClass> {
         )),
         "pipeline.resolve" => Some(ResultClass::UseCase(
             "handbook.use-case.pipeline-route-resolve-and-persist@1.0.0",
+        )),
+        "health.check" => Some(ResultClass::UseCase(
+            "handbook.use-case.work-object-path-health@1.0.0",
         )),
         "doctor" => Some(ResultClass::UseCase(
             "handbook.use-case.repository-doctor@1.0.0",
@@ -303,7 +311,8 @@ fn authority_source(leaf: &str) -> Option<TypedExecutionSource> {
         | "approvers.revoke_credential"
         | "approvers.update_mapping"
         | "pipeline.resolve"
-        | "doctor" => Some(TypedExecutionSource::SdkUseCase),
+        | "doctor"
+        | "health.check" => Some(TypedExecutionSource::SdkUseCase),
         "artifact.list_kinds"
         | "artifact.list_instances"
         | "artifact.read"
@@ -335,8 +344,8 @@ pub(crate) fn rows() -> &'static [CoverageRow] {
 #[allow(dead_code)]
 pub(crate) fn validate() -> Result<(), &'static str> {
     let rows = rows();
-    if rows.len() != 36 {
-        return Err("HCM-4.3 coverage must contain exactly 36 leaf/modes");
+    if rows.len() != 37 {
+        return Err("HCM-4.3 coverage must contain exactly 37 leaf/modes");
     }
     if !rows.iter().all(|row| row.machine_json) {
         return Err("every HCM-4.3 leaf/mode must admit machine JSON selection");
@@ -353,8 +362,8 @@ pub(crate) fn validate() -> Result<(), &'static str> {
         .iter()
         .filter(|row| matches!(row.result_class, ResultClass::Operation(_)))
         .count();
-    if use_cases != 15 || operations != 21 {
-        return Err("HCM-4.3 coverage must partition into 15 use cases and 21 operations");
+    if use_cases != 16 || operations != 21 {
+        return Err("HCM-4.3 coverage must partition into 16 use cases and 21 operations");
     }
     if rows.iter().filter(|row| row.legacy_json).count() != 19 {
         return Err("HCM-4.3 legacy JSON coverage must remain exactly 19 leaf/modes");

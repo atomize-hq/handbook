@@ -16,7 +16,7 @@ fn run(args: &[&str]) -> Output {
 fn coverage_table_is_closed_unique_and_matches_all_36_authorized_leaf_modes() {
     assert_eq!(coverage::validate(), Ok(()));
     let rows = coverage::rows();
-    assert_eq!(rows.len(), 36);
+    assert_eq!(rows.len(), 37);
     let leaves = rows.iter().map(|row| row.leaf).collect::<BTreeSet<_>>();
     assert_eq!(leaves.len(), rows.len(), "duplicate coverage row");
 
@@ -57,6 +57,7 @@ fn coverage_table_is_closed_unique_and_matches_all_36_authorized_leaf_modes() {
         "flow.generate",
         "flow.inspect",
         "doctor",
+        "health.check",
     ]
     .into_iter()
     .collect::<BTreeSet<_>>();
@@ -68,12 +69,12 @@ fn coverage_table_is_closed_unique_and_matches_all_36_authorized_leaf_modes() {
         *counts.entry(row.result_class).or_insert(0usize) += 1;
         counts
     });
-    assert_eq!(by_class.values().sum::<usize>(), 36);
+    assert_eq!(by_class.values().sum::<usize>(), 37);
     assert_eq!(
         rows.iter()
             .filter(|row| matches!(row.result_class, coverage::ResultClass::UseCase(_)))
             .count(),
-        15
+        16
     );
 }
 

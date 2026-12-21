@@ -19,7 +19,7 @@ macro_rules! schema_asset {
 }
 
 const SCHEMA_MANIFEST_BYTES: &[u8] = include_bytes!("../../schemas/manifest.json");
-const SCHEMA_ASSETS: [(&str, &[u8]); 180] = [
+const SCHEMA_ASSETS: [(&str, &[u8]); 182] = [
     schema_asset!(
         "handbook.artifact-operation-details@1.0.0",
         "../../schemas/2020-12/handbook.artifact-operation-details/1.0.0.schema.json"
@@ -737,6 +737,14 @@ const SCHEMA_ASSETS: [(&str, &[u8]); 180] = [
         "../../schemas/2020-12/handbook.use-case.session-grounding-boundary-result/1.0.0.schema.json"
     ),
     schema_asset!(
+        "handbook.use-case.work-object-path-health-details@1.0.0",
+        "../../schemas/2020-12/handbook.use-case.work-object-path-health-details/1.0.0.schema.json"
+    ),
+    schema_asset!(
+        "handbook.use-case.work-object-path-health-result@1.0.0",
+        "../../schemas/2020-12/handbook.use-case.work-object-path-health-result/1.0.0.schema.json"
+    ),
+    schema_asset!(
         "handbook.write-receipt@1.0.0",
         "../../schemas/2020-12/handbook.write-receipt/1.0.0.schema.json"
     ),
@@ -1032,7 +1040,7 @@ fn verify_schema_assets(
         &ContractLimits::packet0(),
     )
     .map_err(|_| ProductionWitnessError::StaleManifest)?;
-    if manifest.len() != 180 || assets.len() != 180 || manifest.len() != assets.len() {
+    if manifest.len() != 182 || assets.len() != 182 || manifest.len() != assets.len() {
         return Err(ProductionWitnessError::ManifestCountMismatch);
     }
     let mut seen = BTreeSet::new();
@@ -1341,7 +1349,7 @@ mod tests {
         let witness =
             ProductionWitness::from_current(UtcTimestamp::parse("2030-01-01T00:00:00Z").unwrap())
                 .unwrap();
-        assert_eq!(witness.schema_manifest().len(), 180);
+        assert_eq!(witness.schema_manifest().len(), 182);
         assert_eq!(witness.owner_versions().len(), 5);
         assert_eq!(witness.profiles().len(), 3);
         assert_eq!(witness.capabilities().len(), 35);

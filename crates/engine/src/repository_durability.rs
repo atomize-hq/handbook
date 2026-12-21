@@ -18,6 +18,61 @@ const MAX_RELATIVE_COMPONENTS: usize = 32;
 const MAX_COMPONENT_BYTES: usize = 255;
 const MAX_STRICT_READ_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DIRECTORY_ENTRIES: usize = 4096;
+#[cfg(test)]
+thread_local! {
+    pub(crate) static WORK_OBJECT_OBSERVATIONS: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub(crate) static WORK_OBJECT_GATE: std::cell::RefCell<Option<(String, std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>> = const { std::cell::RefCell::new(None) };
+    static WORK_OBJECT_INJECT: std::cell::RefCell<WorkObjectInjection> = std::cell::RefCell::new(WorkObjectInjection::default());
+}
+#[cfg(test)]
+#[derive(Default)]
+struct WorkObjectInjection {
+    error_at: Option<usize>,
+    error_after_match: bool,
+    malformed_at: Option<(usize, bool)>, // true means invalid encoding, false lexical invalidity
+    carrier: Option<String>,
+}
+#[cfg(test)]
+fn work_object_inject_error(count: usize) -> bool {
+    WORK_OBJECT_INJECT.with(|injection| {
+        let mut injection = injection.borrow_mut();
+        let matched = WORK_OBJECT_OBSERVATIONS.with(|events| events.borrow().iter().any(|event| event.0 == "metadata"));
+        if injection.error_at == Some(count) || (injection.error_after_match && matched) {
+            injection.error_at = None;
+            injection.error_after_match = false;
+            true
+        } else { false }
+    })
+}
+#[cfg(test)]
+fn work_object_inject_name(count: usize) -> Option<bool> {
+    WORK_OBJECT_INJECT.with(|injection| {
+        let mut injection = injection.borrow_mut();
+        if injection.malformed_at.as_ref().is_some_and(|(at, _)| *at == count) {
+            injection.malformed_at.take().map(|(_, invalid_encoding)| invalid_encoding)
+        } else { None }
+    })
+}
+#[cfg(test)]
+fn work_object_is_carrier(name: &str) -> bool {
+    WORK_OBJECT_INJECT.with(|injection| injection.borrow().carrier.as_deref() == Some(name))
+}
+#[cfg(test)]
+fn work_object_observe(operation: &str, detail: &str) {
+    WORK_OBJECT_OBSERVATIONS.with(|events| events.borrow_mut().push((operation.into(), detail.into())));
+    if operation == "metadata" || operation == "classified" {
+        WORK_OBJECT_GATE.with(|gate| {
+            let mut gate = gate.borrow_mut();
+            if gate.as_ref().is_some_and(|(name, _, _)|
+                (operation == "metadata" && name == detail)
+                    || (operation == "classified" && name == &format!("classified:{detail}"))) {
+                let (_, started, resumed) = gate.take().unwrap();
+                started.send(()).unwrap();
+                resumed.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            }
+        });
+    }
+}
 const MAX_RETAINED_TREE_BYTES: u64 = 256 * 1024 * 1024;
 
 // These commitments cover the exact canonical bytes selected for each Cargo
@@ -1164,6 +1219,42 @@ impl RetainedRepositoryRootV1 {
             match entries.iter().find(|entry| entry.name() == *part) {
                 None => return Ok(RepositoryReadV1::Absent),
                 Some(entry) if entry.kind() == RepositoryDirectoryEntryKindV1::Directory => {}
+                Some(_) => return Err(unsafe_fs("local owner parent is not a native directory")),
+            }
+            parent.push('/');
+            parent.push_str(part);
+        }
+        self.read_regular_bounded(relative, maximum)
+    }
+
+    // Only the live Work database's validated immutable object path uses this
+    // route. Every directory name is still observed and validated; only the
+    // selected child is admitted by native metadata and identity checks.
+    pub(crate) fn read_work_object_optional_bounded(
+        &self,
+        relative: &str,
+        maximum: usize,
+    ) -> Result<RepositoryReadV1, RepositoryDurabilityErrorV1> {
+        let path = ValidatedRelativePath::parse(relative, false)?;
+        let parts = path.as_str().split('/').collect::<Vec<_>>();
+        if parts.len() != 8
+            || parts[..5] != [".handbook", "work-state", "v1", "database", "objects"]
+            || parts[7].len() != 64
+            || !parts[7].bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || parts[5] != &parts[7][..2]
+            || parts[6] != &parts[7][2..4]
+        {
+            return Err(invalid_path("live work object path required"));
+        }
+        if !self.initialization_handbook_exists()? {
+            return Ok(RepositoryReadV1::Absent);
+        }
+        let mut parent = ".handbook".to_owned();
+        for part in &parts[1..7] {
+            let relative_parent = ValidatedRelativePath::parse(&parent, true)?;
+            match platform::list_selected_child(self, &relative_parent, part)? {
+                None => return Ok(RepositoryReadV1::Absent),
+                Some(RepositoryDirectoryEntryKindV1::Directory) => {}
                 Some(_) => return Err(unsafe_fs("local owner parent is not a native directory")),
             }
             parent.push('/');
@@ -3340,6 +3431,25 @@ mod platform {
         RenameFlags,
     };
 
+    #[cfg(test)]
+    struct ObservedDir(Option<Dir>);
+    #[cfg(test)]
+    impl std::ops::Deref for ObservedDir {
+        type Target = Dir;
+        fn deref(&self) -> &Dir { self.0.as_ref().unwrap() }
+    }
+    #[cfg(test)]
+    impl std::ops::DerefMut for ObservedDir {
+        fn deref_mut(&mut self) -> &mut Dir { self.0.as_mut().unwrap() }
+    }
+    #[cfg(test)]
+    impl Drop for ObservedDir {
+        fn drop(&mut self) {
+            drop(self.0.take());
+            work_object_observe("iterator-drop", "unix");
+        }
+    }
+
     const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
         .union(OFlags::CLOEXEC)
         .union(OFlags::DIRECTORY)
@@ -3488,6 +3598,59 @@ mod platform {
         }
         entries.sort();
         Ok(entries)
+    }
+
+    pub(super) fn list_selected_child(
+        root: &RetainedRepositoryRootV1,
+        relative: &ValidatedRelativePath,
+        selected: &str,
+    ) -> Result<Option<RepositoryDirectoryEntryKindV1>, RepositoryDurabilityErrorV1> {
+        #[cfg(test)]
+        work_object_observe("list", relative.as_str());
+        let directory = open_directory(root, relative.as_path())?;
+        let mut stream = Dir::read_from(&directory)
+            .map_err(|_| uncertain("retained directory stream could not be opened"))?;
+        #[cfg(test)]
+        let mut stream = ObservedDir(Some(stream));
+        let mut count = 0;
+        let mut result = None;
+        while let Some(entry) = stream.read() {
+            #[cfg(test)]
+            let entry = if work_object_inject_error(count) { Err(rustix::io::Errno::IO) } else { entry };
+            let entry = entry.map_err(|_| uncertain("retained directory listing failed"))?;
+            let name = entry.file_name().to_bytes();
+            if name == b"." || name == b".." { continue; }
+            if count == MAX_DIRECTORY_ENTRIES {
+                return Err(bound("retained directory listing exceeded its entry limit"));
+            }
+            count += 1;
+            #[cfg(test)]
+            let name = match work_object_inject_name(count) {
+                Some(true) => &b"\xff"[..],
+                Some(false) => &b"bad\\name"[..],
+                None => name,
+            };
+            let name = std::str::from_utf8(name)
+                .map_err(|_| unsafe_fs("repository directory contains a non-UTF-8 child"))?;
+            ValidatedRelativePath::parse(name, false)?;
+            #[cfg(test)]
+            let name = if work_object_is_carrier(name) { selected } else { name };
+            if name != selected { continue; }
+            #[cfg(test)]
+            work_object_observe("metadata", name);
+            let stat = statat(&directory, Path::new(name), AtFlags::SYMLINK_NOFOLLOW)
+                .map_err(|_| uncertain("directory child metadata observation failed"))?;
+            let kind = match FileType::from_raw_mode(stat.st_mode) {
+                FileType::RegularFile if stat.st_nlink == 1 => RepositoryDirectoryEntryKindV1::RegularFile,
+                FileType::RegularFile => return Err(unsafe_fs("repository directory contains a hard-linked regular file")),
+                FileType::Directory => RepositoryDirectoryEntryKindV1::Directory,
+                _ => return Err(unsafe_fs("repository directory contains a link or special file")),
+            };
+            #[cfg(test)]
+            work_object_observe("classified", name);
+            result = Some(result.map_or(kind, |old: RepositoryDirectoryEntryKindV1| old.min(kind)));
+        }
+        Ok(result)
     }
 
     pub(super) fn create_directories(
@@ -3726,6 +3889,21 @@ mod platform {
     use super::*;
     use std::os::windows::fs::OpenOptionsExt;
 
+    #[cfg(test)]
+    struct ObservedReadDir(Option<fs::ReadDir>);
+    #[cfg(test)]
+    impl Iterator for ObservedReadDir {
+        type Item = std::io::Result<fs::DirEntry>;
+        fn next(&mut self) -> Option<Self::Item> { self.0.as_mut().unwrap().next() }
+    }
+    #[cfg(test)]
+    impl Drop for ObservedReadDir {
+        fn drop(&mut self) {
+            drop(self.0.take());
+            work_object_observe("iterator-drop", "windows");
+        }
+    }
+
     const FILE_SHARE_READ: u32 = 0x0000_0001;
     const FILE_SHARE_WRITE: u32 = 0x0000_0002;
     const FILE_SHARE_DELETE: u32 = 0x0000_0004;
@@ -3837,7 +4015,7 @@ mod platform {
     ) -> Result<Vec<RepositoryDirectoryEntryV1>, RepositoryDurabilityErrorV1> {
         let _parents = root.pin_windows_parent(relative)?;
         let path = root.absolute(relative);
-        let directory = open_windows_directory(&path)?;
+        let directory = open_windows_directory_guard(&path)?;
         let expected = directory_identity(&directory)?;
         let mut entries = Vec::new();
         let listing = fs::read_dir(&path)
@@ -3886,6 +4064,103 @@ mod platform {
         }
         entries.sort();
         Ok(entries)
+    }
+
+    pub(super) fn list_selected_child(
+        root: &RetainedRepositoryRootV1,
+        relative: &ValidatedRelativePath,
+        selected: &str,
+    ) -> Result<Option<RepositoryDirectoryEntryKindV1>, RepositoryDurabilityErrorV1> {
+        #[cfg(test)]
+        work_object_observe("list", relative.as_str());
+        let _parents = root.pin_windows_parent(relative)?;
+        #[cfg(test)]
+        work_object_observe("guard", relative.as_str());
+        let path = root.absolute(relative);
+        let directory = open_windows_directory_guard(&path)?;
+        let expected = directory_identity(&directory)?;
+        let mut count = 0;
+        let mut result = None;
+        {
+            let listing = fs::read_dir(&path)
+                .map_err(|_| uncertain("Windows retained directory listing failed"))?;
+            #[cfg(test)]
+            let listing = ObservedReadDir(Some(listing));
+            for entry in listing {
+                #[cfg(test)]
+                let entry = if work_object_inject_error(count) { Err(std::io::Error::other("injected listing error")) } else { entry };
+                if count == MAX_DIRECTORY_ENTRIES {
+                    return Err(bound("retained directory listing exceeded its entry limit"));
+                }
+                let entry = entry.map_err(|_| uncertain("Windows directory entry observation failed"))?;
+                count += 1;
+                #[cfg(not(test))]
+                let name = entry.file_name().into_string()
+                    .map_err(|_| unsafe_fs("repository directory contains a non-UTF-8 child"))?;
+                #[cfg(test)]
+                let name = entry.file_name();
+                #[cfg(test)]
+                let name = match work_object_inject_name(count) {
+                    Some(true) => {
+                        use std::os::windows::ffi::OsStringExt;
+                        std::ffi::OsString::from_wide(&[0xd800])
+                    },
+                    Some(false) => std::ffi::OsString::from("bad\\name"),
+                    None => name,
+                };
+                #[cfg(test)]
+                let name = name.into_string()
+                    .map_err(|_| unsafe_fs("repository directory contains a non-UTF-8 child"))?;
+                ValidatedRelativePath::parse(&name, false)?;
+                #[cfg(test)]
+                let carrier = work_object_is_carrier(&name);
+                #[cfg(test)]
+                let name = if carrier { selected.to_owned() } else { name };
+                if name != selected { continue; }
+                #[cfg(test)]
+                work_object_observe("metadata", &name);
+                #[cfg(test)]
+                let child_path = if carrier { path.join(selected) } else { entry.path() };
+                #[cfg(test)]
+                let metadata = fs::symlink_metadata(&child_path)
+                    .map_err(|_| uncertain("Windows directory child metadata observation failed"))?;
+                #[cfg(not(test))]
+                let metadata = fs::symlink_metadata(entry.path())
+                    .map_err(|_| uncertain("Windows directory child metadata observation failed"))?;
+                if metadata.file_type().is_symlink() || metadata_is_reparse(&metadata) {
+                    return Err(unsafe_fs("repository directory contains a link or reparse point"));
+                }
+                let kind = if metadata.is_file() {
+                    #[cfg(test)]
+                    let child = OpenOptions::new().read(true)
+                        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                        .open(&child_path)
+                        .map_err(|_| unsafe_fs("Windows directory child retained open failed"))?;
+                    #[cfg(not(test))]
+                    let child = OpenOptions::new().read(true)
+                        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                        .open(entry.path())
+                        .map_err(|_| unsafe_fs("Windows directory child retained open failed"))?;
+                    regular_file_identity(&child)?;
+                    RepositoryDirectoryEntryKindV1::RegularFile
+                } else if metadata.is_dir() {
+                    RepositoryDirectoryEntryKindV1::Directory
+                } else {
+                    return Err(unsafe_fs("repository directory contains a special file"));
+                };
+                #[cfg(test)]
+                work_object_observe("classified", &name);
+                result = Some(result.map_or(kind, |old: RepositoryDirectoryEntryKindV1| old.min(kind)));
+            }
+        }
+        #[cfg(test)]
+        work_object_observe("postcheck", relative.as_str());
+        if directory_identity(&directory)? != expected {
+            return Err(unsafe_fs("Windows directory changed identity during listing"));
+        }
+        Ok(result)
     }
 
     pub(super) fn create_directories(
@@ -4128,6 +4403,114 @@ mod native_listing_race_test;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn selected_listing(root: &RetainedRepositoryRootV1, name: &str) -> Result<Option<RepositoryDirectoryEntryKindV1>, RepositoryDurabilityErrorV1> {
+        let relative = ValidatedRelativePath::parse("entries", true).unwrap();
+        platform::list_selected_child(root, &relative, name)
+    }
+    fn reset_listing_injection() {
+        WORK_OBJECT_INJECT.with(|injection| *injection.borrow_mut() = WorkObjectInjection::default());
+        WORK_OBJECT_OBSERVATIONS.with(|events| events.borrow_mut().clear());
+    }
+    fn listing_events() -> Vec<(String, String)> {
+        WORK_OBJECT_OBSERVATIONS.with(|events| events.borrow().clone())
+    }
+    fn assert_iterator_dropped(events: &[(String, String)], expect_postcheck: bool) {
+        let drops: Vec<_> = events.iter().enumerate().filter(|(_, event)| event.0 == "iterator-drop").map(|(index, _)| index).collect();
+        assert_eq!(drops.len(), 1);
+        #[cfg(windows)] {
+            let postcheck = events.iter().position(|event| event.0 == "postcheck");
+            assert_eq!(postcheck.is_some(), expect_postcheck);
+            if let Some(postcheck) = postcheck { assert!(drops[0] < postcheck); }
+        }
+        #[cfg(unix)] let _ = expect_postcheck;
+    }
+
+    #[test]
+    fn selected_loop_rejects_injected_late_iterator_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let entries = dir.path().join("entries");
+        fs::create_dir(&entries).unwrap();
+        for name in ["first", "second", "third"] { fs::create_dir(entries.join(name)).unwrap(); }
+        let selected = fs::read_dir(&entries).unwrap().next().unwrap().unwrap().file_name().into_string().unwrap();
+        let root = RetainedRepositoryRootV1::open_exact(dir.path()).unwrap();
+        reset_listing_injection();
+        WORK_OBJECT_INJECT.with(|injection| injection.borrow_mut().error_after_match = true);
+        let error = selected_listing(&root, &selected).unwrap_err();
+        assert_eq!(error.kind(), RepositoryDurabilityErrorKindV1::DurabilityUncertain);
+        let events = listing_events();
+        assert!(events.iter().any(|event| event.0 == "metadata" && event.1 == selected));
+        assert_iterator_dropped(&events, false);
+    }
+
+    #[test]
+    fn selected_loop_validates_synthetic_native_names() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("entries/selected")).unwrap();
+        let root = RetainedRepositoryRootV1::open_exact(dir.path()).unwrap();
+        for (invalid_encoding, expected) in [(true, RepositoryDurabilityErrorKindV1::UnsafeFilesystem), (false, RepositoryDurabilityErrorKindV1::InvalidRelativePath)] {
+            reset_listing_injection();
+            WORK_OBJECT_INJECT.with(|injection| injection.borrow_mut().malformed_at = Some((1, invalid_encoding)));
+            let error = selected_listing(&root, "selected").unwrap_err();
+            assert_eq!(error.kind(), expected);
+            assert_iterator_dropped(&listing_events(), false);
+        }
+    }
+
+    #[test]
+    fn selected_loop_counts_all_entries_and_preserves_error_precedence() {
+        let dir = tempfile::tempdir().unwrap();
+        let entries = dir.path().join("entries");
+        fs::create_dir_all(entries.join("selected")).unwrap();
+        for n in 0..4095 { fs::write(entries.join(format!("sibling-{n:04}")), b"").unwrap(); }
+        let root = RetainedRepositoryRootV1::open_exact(dir.path()).unwrap();
+        reset_listing_injection();
+        WORK_OBJECT_INJECT.with(|injection| injection.borrow_mut().carrier = Some("sibling-0000".into()));
+        assert_eq!(selected_listing(&root, "selected").unwrap(), Some(RepositoryDirectoryEntryKindV1::Directory));
+        assert_eq!(listing_events().iter().filter(|event| event.0 == "metadata" && event.1 == "selected").count(), 2);
+        assert_iterator_dropped(&listing_events(), true);
+        fs::write(entries.join("extra"), b"").unwrap();
+        reset_listing_injection();
+        WORK_OBJECT_INJECT.with(|injection| injection.borrow_mut().error_at = Some(4096));
+        let error = selected_listing(&root, "selected").unwrap_err();
+        #[cfg(windows)] assert_eq!(error.kind(), RepositoryDurabilityErrorKindV1::BoundExceeded);
+        #[cfg(unix)] assert_eq!(error.kind(), RepositoryDurabilityErrorKindV1::DurabilityUncertain);
+        assert_iterator_dropped(&listing_events(), false);
+    }
+
+    #[test]
+    fn synthetic_duplicate_entries_classify_both_and_choose_minimum_kind() {
+        for first_is_directory in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let entries = dir.path().join("entries");
+            fs::create_dir(&entries).unwrap();
+            let selected = entries.join("selected");
+            let moved = entries.join("moved-outside-the-listing");
+            let moved = dir.path().join(moved.file_name().unwrap());
+            if first_is_directory { fs::create_dir(&selected).unwrap(); } else { fs::write(&selected, b"file").unwrap(); }
+            fs::write(entries.join("carrier"), b"carrier").unwrap();
+            let root = RetainedRepositoryRootV1::open_exact(dir.path()).unwrap();
+            reset_listing_injection();
+            WORK_OBJECT_INJECT.with(|injection| injection.borrow_mut().carrier = Some("carrier".into()));
+            let (started_tx, started_rx) = std::sync::mpsc::channel();
+            let (resumed_tx, resumed_rx) = std::sync::mpsc::channel();
+            WORK_OBJECT_GATE.with(|gate| *gate.borrow_mut() = Some(("classified:selected".into(), started_tx, resumed_rx)));
+            let worker = std::thread::spawn(move || {
+                started_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                let result = fs::rename(&selected, &moved).and_then(|_| {
+                    if first_is_directory { fs::write(&selected, b"file") } else { fs::create_dir(&selected) }
+                });
+                resumed_tx.send(()).unwrap();
+                result
+            });
+            let result = selected_listing(&root, "selected");
+            worker.join().unwrap().unwrap();
+            assert_eq!(result.unwrap(), Some(RepositoryDirectoryEntryKindV1::RegularFile));
+            let events = listing_events();
+            assert_eq!(events.iter().filter(|event| event.0 == "metadata" && event.1 == "selected").count(), 2);
+            assert_iterator_dropped(&events, true);
+        }
+    }
 
     #[cfg(windows)]
     #[test]

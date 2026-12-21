@@ -127,7 +127,7 @@ fn packet_six_closes_exact_schema_and_capability_counts() {
     let witness =
         ProductionWitness::from_current(UtcTimestamp::parse("9999-12-31T23:59:59Z").unwrap())
             .unwrap();
-    assert_eq!(witness.schema_manifest().len(), 180);
+    assert_eq!(witness.schema_manifest().len(), 182);
     assert_eq!(witness.capabilities().len(), 35);
 
     let roots = witness
@@ -135,7 +135,7 @@ fn packet_six_closes_exact_schema_and_capability_counts() {
         .iter()
         .map(|entry| entry.schema().reference().as_str())
         .collect::<BTreeSet<_>>();
-    assert_eq!(roots.len(), 180);
+    assert_eq!(roots.len(), 182);
     for expected in NEW_SCHEMA_ROOTS {
         assert!(roots.contains(expected), "missing schema root {expected}");
     }

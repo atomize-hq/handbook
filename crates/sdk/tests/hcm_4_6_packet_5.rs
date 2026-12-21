@@ -95,7 +95,7 @@ fn packet_five_closes_exactly_four_rows_at_exact_final_counts() {
         ProductionWitness::from_current(UtcTimestamp::parse("2031-01-01T00:00:00Z").unwrap())
             .unwrap();
     assert_eq!(witness.capabilities().len(), 35);
-    assert_eq!(witness.schema_manifest().len(), 180);
+    assert_eq!(witness.schema_manifest().len(), 182);
     assert_eq!(DockManifestRegistryV1::production().production_len(), 1);
     assert_eq!(
         witness.catalog_roots().operations().total_entries().get(),

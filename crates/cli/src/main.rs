@@ -18,6 +18,7 @@ mod flow_rendering;
 #[path = "../tests_support/flow_rendering_surface_tests.rs"]
 mod flow_rendering_surface_tests;
 mod generate;
+mod health;
 mod inspect;
 mod pipeline;
 mod pipeline_help;
@@ -89,6 +90,8 @@ enum Command {
     Inspect(RequestArgs),
     /// Diagnose blockers and safe next actions.
     Doctor(DoctorArgs),
+    /// Inspect bounded repository health scopes.
+    Health(health::HealthArgs),
 }
 
 impl Command {
@@ -103,6 +106,7 @@ impl Command {
             Command::Generate(args) => generate::run(args, machine_json),
             Command::Inspect(args) => inspect::run(args, machine_json),
             Command::Doctor(args) => doctor::run(args, machine_json),
+            Command::Health(args) => health::run(args, machine_json),
         }
     }
 }

@@ -55,7 +55,7 @@ fn final_owner_to_sdk_and_generic_transport_proof_is_exact_and_fail_closed() {
     assert_eq!(definitions.len(), 4);
     assert_eq!(inventory.len(), 62);
     assert_eq!(witness.capabilities().len(), 35);
-    assert_eq!(witness.schema_manifest().len(), 180);
+    assert_eq!(witness.schema_manifest().len(), 182);
     for ((operation_ref, class), definition) in OPERATIONS.iter().zip(&definitions) {
         assert_eq!(definition.operation().as_str(), *operation_ref);
         assert_eq!(definition.class(), *class);
