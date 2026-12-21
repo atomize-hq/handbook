@@ -3439,7 +3439,7 @@ mod tests {
         let err = capture_cache_path(repo_root.path(), capture_id).expect_err("symlink refusal");
 
         assert!(
-            err.summary.contains("cannot be written through symlink"),
+            err.contains("cannot be written through symlink"),
             "expected symlink refusal, got: {err}"
         );
     }
@@ -3550,7 +3550,7 @@ mod tests {
         let err = write_capture_targets(repo_root.path(), &plan, &mut snapshots, &mut Vec::new())
             .expect_err("refusal");
         assert!(
-            err.contains("cannot be written through symlink"),
+            err.summary.contains("cannot be written through symlink"),
             "expected symlink refusal, got: {err}"
         );
 

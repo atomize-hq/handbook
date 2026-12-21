@@ -1,3 +1,7 @@
+#[allow(
+    dead_code,
+    reason = "this test uses only part of the shared local contract fixture"
+)]
 mod local_contract_support;
 
 use handbook_engine::local_authority::local_check::{
