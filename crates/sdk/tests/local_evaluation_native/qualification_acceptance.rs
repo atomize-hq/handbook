@@ -1,6 +1,8 @@
 //! Exact new authored candidates and actual distinct review drive qualification.
+#[cfg(feature = "governance-test-support")]
 use super::*;
 
+#[cfg(feature = "governance-test-support")]
 fn selected_definition(
     fixture: &Fixture,
     version: &str,
@@ -66,6 +68,7 @@ fn selected_definition(
     .unwrap()
 }
 
+#[cfg(feature = "governance-test-support")]
 fn register_reviewed(fixture: &Fixture, definition: &LocalContractDefinitionV3, label: &str) {
     let profile = handbook_engine::local_authority::resolved_local_operating_profile().unwrap();
     let check = &fixture.authority.predecessor;

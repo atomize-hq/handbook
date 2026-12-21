@@ -230,6 +230,10 @@ fn native_original_repository_recovers_pending_transaction_via_public_sdk() {
             "the original interrupted transaction exists"
         );
         assert_eq!(std::fs::read_dir(&pending[0]).unwrap().count(), 0);
+        #[expect(
+            clippy::err_expect,
+            reason = "preserve the original unexpected-success panic behavior for this retained fixture"
+        )]
         let strict_error = ContractOwnerRepositoryV1::open_existing_for_local_use_v3(&root)
             .err()
             .expect("live use must refuse pending recovery");

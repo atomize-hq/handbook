@@ -277,11 +277,10 @@ fn native_packet4_routine_correction_and_repeat_preserve_original_truth() {
             &fixture.authority,
             conflicting,
         );
-        match result {
-            Ok(prepared) => assert!(reopened
+        if let Ok(prepared) = result {
+            assert!(reopened
                 .form_local_evaluation_followup(&fixture.authority, prepared)
-                .is_err()),
-            Err(_) => (),
+                .is_err());
         }
     });
 }
@@ -894,12 +893,7 @@ fn native_packet4_upfront_distinct_decider_and_interrupted_single_correction() {
 
         // A genuinely owner-established G invalidates a pending D choice, while
         // the immutable participant selection remains usable by a fresh G request.
-        use handbook_contracts::project_admission_governance::{
-            DeferredEstablishmentExecutionV3, DeferredEstablishmentRequestV3,
-        };
-        use handbook_contracts::project_admission_governance::{
-            ExpectedDeferredBasisV2, ProjectAdmissionScopeBasisV3,
-        };
+        use handbook_contracts::project_admission_governance::ProjectAdmissionScopeBasisV3;
         let d_input = followup(
             &fixture,
             &original,

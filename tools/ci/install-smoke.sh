@@ -25,7 +25,7 @@ assert_exact_file_set() {
   actual="$(
     find "$root" -type f -print \
       | sed "s#^$root/##" \
-      | sort
+      | LC_ALL=C sort
   )"
   [[ "$actual" == "$expected" ]] || {
     echo "unexpected file set under $root"

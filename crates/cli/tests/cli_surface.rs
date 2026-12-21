@@ -2011,8 +2011,8 @@ fn help_lists_setup_first() {
 
     assert_eq!(
         command_lines.len(),
-        9,
-        "expected nine command lines in help"
+        10,
+        "expected ten command lines in help"
     );
     assert!(
         command_lines[0].starts_with("setup "),
@@ -2049,6 +2049,10 @@ fn help_lists_setup_first() {
     assert!(
         command_lines[8].starts_with("doctor "),
         "doctor should be ninth: {command_lines:?}"
+    );
+    assert!(
+        command_lines[9].starts_with("health "),
+        "health should be tenth: {command_lines:?}"
     );
 }
 
@@ -4839,7 +4843,7 @@ fn pipeline_state_set_field_rejects_invalid_paths_and_values() {
     let invalid_value_stdout = String::from_utf8(invalid_value.stdout).expect("stdout is utf-8");
     assert_eq!(
         invalid_value_stdout.trim_end(),
-        "REFUSED: route state mutation error: route state mutation is invalid: repo-relative ref `/tmp/CHARTER.md` must be a clean repo-relative path"
+        "REFUSED: route state mutation error: route state mutation is invalid: repo-relative ref `/tmp/CHARTER.md` must not be absolute"
     );
 }
 

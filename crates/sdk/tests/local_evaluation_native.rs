@@ -1184,12 +1184,7 @@ fn native_full_pass_violation_and_original_recovery_never_relaunch() {
         let before_g = arm_checkpoints(&handoffs, "actual-g");
         // D -> G changes current permission without revising the earlier C or its
         // immutable result. The change uses the public owner establishment route.
-        use handbook_contracts::project_admission_governance::{
-            DeferredEstablishmentExecutionV3, DeferredEstablishmentRequestV3,
-        };
-        use handbook_contracts::project_admission_governance::{
-            ExpectedDeferredBasisV2, ProjectAdmissionScopeBasisV3,
-        };
+        use handbook_contracts::project_admission_governance::ProjectAdmissionScopeBasisV3;
         let ProjectAdmissionScopeBasisV3::DeferredV2(d) = first
             .snapshot
             .requirements
@@ -2326,12 +2321,7 @@ fn native_retained_packet3_acceptance_continuation() {
             "native retained continuation: 13 actual checkpoint substitution outcomes verified"
         );
         let before_g = arm_checkpoints(&handoffs, "retained-actual-g");
-        use handbook_contracts::project_admission_governance::{
-            DeferredEstablishmentExecutionV3, DeferredEstablishmentRequestV3,
-        };
-        use handbook_contracts::project_admission_governance::{
-            ExpectedDeferredBasisV2, ProjectAdmissionScopeBasisV3,
-        };
+        use handbook_contracts::project_admission_governance::ProjectAdmissionScopeBasisV3;
         let ProjectAdmissionScopeBasisV3::DeferredV2(d) = first
             .snapshot
             .requirements
@@ -2473,12 +2463,7 @@ fn native_retained_packet3_acceptance_continuation() {
 #[ignore = "requires the current Engine checkpoint worker and frozen native producer"]
 fn native_governance_and_revocation_use_untouched_operating_generation() {
     on_stack(|| {
-        use handbook_contracts::project_admission_governance::{
-            DeferredEstablishmentExecutionV3, DeferredEstablishmentRequestV3,
-        };
-        use handbook_contracts::project_admission_governance::{
-            ExpectedDeferredBasisV2, ProjectAdmissionScopeBasisV3,
-        };
+        use handbook_contracts::project_admission_governance::ProjectAdmissionScopeBasisV3;
 
         let _package = InstalledProductionPackage::install();
         let fixture = Fixture::new();
