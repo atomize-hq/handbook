@@ -1404,15 +1404,6 @@ fn require_eligible(
 fn history_capacity_available(previous_attempts: usize) -> bool {
     previous_attempts < MAX_ADMISSION_REQUESTS_V3 - 1
 }
-#[cfg(test)]
-mod capacity_tests {
-    #[test]
-    fn lifetime_bound_counts_original_d_and_every_retained_noncommit() {
-        assert!(super::history_capacity_available(4094));
-        assert!(!super::history_capacity_available(4095));
-        assert!(!super::history_capacity_available(usize::MAX));
-    }
-}
 fn require_exact_predecessor(
     root: &RetainedRepositoryRootV1,
     original: &deferral::OriginalDeferredSnapshot,
@@ -1527,5 +1518,15 @@ fn expected_matches(
                 && b.relation_fingerprint == e.relation_fingerprint
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    #[test]
+    fn lifetime_bound_counts_original_d_and_every_retained_noncommit() {
+        assert!(super::history_capacity_available(4094));
+        assert!(!super::history_capacity_available(4095));
+        assert!(!super::history_capacity_available(usize::MAX));
     }
 }

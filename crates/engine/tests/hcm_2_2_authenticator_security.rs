@@ -20,7 +20,9 @@ fn contract(name: &str) -> Value {
 fn decode_hex(value: &str) -> Vec<u8> {
     value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             let digit = |byte: u8| match byte {
                 b'0'..=b'9' => byte - b'0',
@@ -42,7 +44,7 @@ fn decode_base64(value: &str) -> Vec<u8> {
         _ => panic!("invalid base64 test fixture"),
     };
     let mut output = Vec::new();
-    for chunk in value.as_bytes().chunks_exact(4) {
+    for chunk in value.as_bytes().as_chunks::<4>().0.iter() {
         let a = sextet(chunk[0]);
         let b = sextet(chunk[1]);
         output.push(a << 2 | b >> 4);

@@ -172,6 +172,10 @@ fn wait_for_file(path: &Path) {
 struct Worker(Option<Child>);
 
 impl Worker {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the worker process receives each rendezvous and scenario parameter explicitly"
+    )]
     fn start(
         root: &Path,
         control: &Path,

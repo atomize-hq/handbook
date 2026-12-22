@@ -246,7 +246,7 @@ fn every_error_boundary_retains_truthful_selection_and_decision_recovery() {
             ));
         }
         for (name, bytes) in before {
-            if name != PathBuf::from(GOVERNANCE_CURRENT_PATH_V2) {
+            if name.as_path() != Path::new(GOVERNANCE_CURRENT_PATH_V2) {
                 assert_eq!(
                     fs::read(root.path().join(name)).unwrap(),
                     bytes,
