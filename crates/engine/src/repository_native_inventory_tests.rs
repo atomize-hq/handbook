@@ -78,7 +78,7 @@ fn source_missing_unobservable_and_changes_are_classified() {
         directory.clone(),
         fs::metadata(&directory).unwrap().permissions(),
     );
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o0)).unwrap();
     assert_eq!(
         fs::read(directory.join("validator")).unwrap_err().kind(),
         std::io::ErrorKind::PermissionDenied,

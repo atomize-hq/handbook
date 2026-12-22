@@ -21,9 +21,15 @@ const MAX_COMPONENT_BYTES: usize = 255;
 const MAX_STRICT_READ_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DIRECTORY_ENTRIES: usize = 4096;
 #[cfg(test)]
+type WorkObjectGate = (
+    String,
+    std::sync::mpsc::Sender<()>,
+    std::sync::mpsc::Receiver<()>,
+);
+#[cfg(test)]
 thread_local! {
     pub(crate) static WORK_OBJECT_OBSERVATIONS: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
-    pub(crate) static WORK_OBJECT_GATE: std::cell::RefCell<Option<(String, std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static WORK_OBJECT_GATE: std::cell::RefCell<Option<WorkObjectGate>> = const { std::cell::RefCell::new(None) };
     static WORK_OBJECT_INJECT: std::cell::RefCell<WorkObjectInjection> = std::cell::RefCell::new(WorkObjectInjection::default());
 }
 #[cfg(test)]
@@ -4010,6 +4016,13 @@ mod platform {
         #[cfg(test)]
         work_object_observe("list", relative.as_str());
         let directory = open_directory(root, relative.as_path())?;
+        #[cfg_attr(
+            test,
+            expect(
+                unused_mut,
+                reason = "the test wrapper owns the stream; non-test traversal reads it directly"
+            )
+        )]
         let mut stream = Dir::read_from(&directory)
             .map_err(|_| uncertain("retained directory stream could not be opened"))?;
         #[cfg(test)]
