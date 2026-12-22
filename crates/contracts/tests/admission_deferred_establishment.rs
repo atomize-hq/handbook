@@ -316,7 +316,8 @@ fn exact_v2_project_binding_is_required_without_v1_registration_cast() {
 
 #[test]
 fn fixed_configuration_identity_population_and_floors_cannot_be_relaxed() {
-    let cases: &[(&str, fn(&mut DeferredEstablishmentRequestV3))] = &[
+    type Case = (&'static str, fn(&mut DeferredEstablishmentRequestV3));
+    let cases: &[Case] = &[
         ("scope", |r| r.scope.push('/')),
         ("configuration_identity", |r| {
             r.configuration.owner = "SDK".into()

@@ -24,7 +24,6 @@ pub(crate) fn translate<T: Serialize, U: serde::de::DeserializeOwned>(
 }
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::contract_membrane::{canonical_json_bytes, ContractLimits};
     use handbook_contracts::project_admission_governance as native;
 
