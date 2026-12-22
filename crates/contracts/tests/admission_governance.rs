@@ -122,7 +122,8 @@ fn closed_json_refuses_unknown_duplicate_nested_and_trailing_content() {
 fn exact_scope_owner_rule_population_and_domain_floor_are_required() {
     let original =
         GovernanceRequestInputV1::standalone("request", 7_200, "Initialize exact new project.");
-    let cases: &[(&str, fn(&mut GovernanceRequestInputV1))] = &[
+    type Case = (&'static str, fn(&mut GovernanceRequestInputV1));
+    let cases: &[Case] = &[
         ("scope", |request| request.scope.push('/')),
         ("configuration_identity", |request| {
             request.configuration.owner = "SDK".into()
